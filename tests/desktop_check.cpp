@@ -196,10 +196,10 @@ int Run(int argc, wchar_t** argv) {
         Zone z; z.rect = {l, t, l + width, t + height}; z.name = name; z.color = color; z.rules = ParseRules(rules); return z;
     };
     std::vector<Zone> zones{
-        zone(x, w.top + 100, 3 * cw, 3 * ch, L"\x6587\x4EF6", RGB(50, 100, 150), L".pdf"),
-        zone(x + 3 * cw + 20, w.top + 100, 3 * cw, 3 * ch, L"\x5A92\x9AD4", RGB(150, 100, 50), L".jpg"),
-        zone(x, w.top + 120 + 3 * ch, 3 * cw, 2 * ch + 60, L"Folders & links", RGB(70, 140, 90), L"<folder>,<shortcut>"),
-        zone(x + 3 * cw + 20, w.top + 120 + 3 * ch, 2 * cw + 8, 2 * ch + 36, L"Log", RGB(130, 90, 150), L".log")};
+        zone(x, w.top + 100, 3 * cw, 3 * ch + 36, L"\x6587\x4EF6", RGB(50, 100, 150), L".pdf"),
+        zone(x + 3 * cw + 20, w.top + 100, 3 * cw, 3 * ch + 36, L"\x5A92\x9AD4", RGB(150, 100, 50), L".jpg"),
+        zone(x, w.top + 156 + 3 * ch, 3 * cw, 2 * ch + 60, L"Folders & links", RGB(70, 140, 90), L"<folder>,<shortcut>"),
+        zone(x + 3 * cw + 20, w.top + 156 + 3 * ch, 2 * cw + 8, 2 * ch + 36, L"Log", RGB(130, 90, 150), L".log")};
     zones[3].rect.right = zones[3].rect.left + (d.grid.snap ? 2 * cw + 7 : cw + 8);
     zones[3].rect.bottom = zones[3].rect.top + (d.grid.snap ? 2 * ch + 35 : ch + 36);
     ConfigStore store(ConfigStore::DefaultPath());
@@ -245,7 +245,7 @@ int Run(int argc, wchar_t** argv) {
     // What is on screen: compare the desktop with zones shown and hidden.
     {
         const Zone& z = shown[2];
-        Box empty{z.rect.right - 24, z.rect.bottom - 24, z.rect.right - 8, z.rect.bottom - 8};
+        Box empty{z.rect.left + 8, z.rect.bottom - 24, z.rect.left + 24, z.rect.bottom - 8};
         Pt ip = at[L"dorg folder"];
         Box icon{ip.x, ip.y, ip.x + 48, ip.y + 48};
         auto bgOn = Pixels(empty), icOn = Pixels(icon);
@@ -338,7 +338,7 @@ int Run(int argc, wchar_t** argv) {
     Check(saved.zones.size() == 5 && saved.zones[4].name == L"\x65B0\x5340" &&
           saved.zones[4].rules == std::vector<std::wstring>{L".txt", L".md"}, "new zone is saved with its rules");
     Pt moved{saved.zones[0].rect.left - zones[0].rect.left, saved.zones[0].rect.top - zones[0].rect.top};
-    std::printf("      moved %d,%d; zones %d; last \"%ls\" rules %d\n", moved.x, moved.y, int(saved.zones.size()), saved.zones.back().name.c_str(), int(saved.zones.back().rules.size()));
+    std::printf("      moved %d,%d; zones %d; last has %d rules\n", moved.x, moved.y, int(saved.zones.size()), int(saved.zones.back().rules.size()));
     Check(Near(moved, {-2 * cw, ch}, 3), "zone moved by the dragged distance");
     IconPositions after = Positions();
     bool followed = true;

@@ -120,7 +120,7 @@ bool DesktopView::Read(DesktopIcons& out) const {
 }
 
 bool DesktopView::SetAutoArrange(bool on) const {
-    const DWORD want = on ? FWF_AUTOARRANGE : 0;
+    const DWORD want = on ? DWORD(FWF_AUTOARRANGE) : 0;
     if (!m_view || FAILED(m_view->SetCurrentFolderFlags(FWF_AUTOARRANGE, want))) return false;
     DWORD flags = 0;
     return SUCCEEDED(m_view->GetCurrentFolderFlags(&flags)) && (flags & FWF_AUTOARRANGE) == want;
