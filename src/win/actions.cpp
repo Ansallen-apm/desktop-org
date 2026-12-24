@@ -36,7 +36,7 @@ ActionResult SortDesktop(const std::vector<Zone>& zones, bool disableAutoArrange
     if (!view.Connect() || !view.Read(d)) return ActionResult::Failed;
     if (d.autoArrange) {
         if (!disableAutoArrange) return ActionResult::AutoArrange;
-        if (!view.DisableAutoArrange() || !view.Read(d)) return ActionResult::Failed;
+        if (!view.SetAutoArrange(false) || !view.Read(d)) return ActionResult::Failed;
     }
     std::vector<Box> areas;
     for (const Zone& z : zones) areas.push_back(ContentRect(z.rect));

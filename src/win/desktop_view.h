@@ -20,7 +20,7 @@ class DesktopView {
 public:
     bool Connect();
     bool Read(DesktopIcons& out) const;
-    bool DisableAutoArrange() const;
+    bool SetAutoArrange(bool on) const;
     bool Position(const DesktopIcons& d, const std::vector<IconMove>& moves) const;
     HWND ListWindow() const { return m_list; }
 

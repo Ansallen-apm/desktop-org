@@ -1,66 +1,85 @@
-# 🚀 DesktopOrg
-**Professional Windows Desktop Icon Organizer / 專業 Windows 桌面圖示整理工具**
+# DesktopOrg
 
-[English](#english) | [繁體中文](#繁體中文)
+[繁體中文](#繁體中文) | [English](#english)
 
----
+## 繁體中文
 
-<a name="english"></a>
-## 🇬🇧 English
+DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設定的規則，把圖示排進對應區塊。只移動圖示的位置，不會搬移、改名或刪除任何檔案。
 
-DesktopOrg is a lightweight, high-performance Windows desktop enhancement tool written in pure C++ and Win32 API. It creates a seamless, transparent organizational layer directly on your desktop, allowing you to categorize files into customizable "Zones" with intelligent auto-sorting.
+### 功能
 
-![DesktopOrg Preview](https://raw.githubusercontent.com/Ansallen-apm/desktop-org/main/assets/preview_placeholder.png) *(Preview image placeholder)*
+- **依規則歸類**：可用副檔名、資料夾和捷徑設定規則。Windows 隱藏副檔名時也能正確判斷。
+- **只在您要求時動作**：選擇「立即歸類」才會移動圖示，新檔案不會自行跑位。
+- **復原**：可還原上次歸類前的圖示位置。
+- **不干擾桌面**：區塊在圖示後方，框選、拖放和右鍵選單照常運作。
+- **本機執行**：不連網，也不需要系統管理員權限。
 
-### ✨ Key Features
-- **🎨 Aesthetic Zones**: Create semi-transparent, colored regions on your desktop to group related files and folders.
-- **🧠 Intelligent Auto-Sort**: Automatically maps file extensions (e.g., `.pdf`, `.jpg`, `.docx`) to specific zones.
-- **🖱️ Zero-Intrusion Interaction**: Drag icons manually into zones to "teach" the system new rules.
-- **⌨️ Stealth Mode**: Use `Ctrl + Shift + D` to instantly toggle the visibility of all zones.
-- **⚡ High Performance**: Low-level Win32 IPC ensures minimal CPU and memory footprint.
-- **🔒 Privacy First**: Runs entirely locally. No telemetry, no cloud.
+### 使用方式
 
-### 🛠️ Getting Started
-1. Download the latest `DesktopOrg.exe` from the [Releases](https://github.com/Ansallen-apm/desktop-org/releases) page.
-2. Run `DesktopOrg.exe`.
-3. **Controls**: 
-   - **Draw**: Click & drag on empty desktop to create a zone.
-   - **Modify**: Right-click a zone to change Color, Name, or Rules.
-   - **Toggle**: Double-click empty desktop or use `Ctrl + Shift + D`.
+執行 `DesktopOrg.exe` 後，在工作列通知區域的圖示上按右鍵。
 
----
+| 操作 | 方法 |
+|---|---|
+| 歸類 | 選單「立即歸類」 |
+| 復原 | 選單「復原上次歸類」 |
+| 編輯區塊 | 選單「編輯區塊」或 `Ctrl+Shift+E` |
+| 顯示或隱藏區塊 | 雙擊通知區域圖示，或 `Ctrl+Shift+D` |
 
-<a name="繁體中文"></a>
-## 🇹🇼 繁體中文
+在編輯模式中：
 
-DesktopOrg 是一款專為 Windows 設計的輕量、高效能桌面增強工具，採用純 C++ 與 Win32 API 開發。它在您的桌面圖示後方建立一個無縫、透明的組織層，讓您能透過自定義的「區塊 (Zones)」與智慧自動歸類功能，輕鬆整理桌面檔案。
+- 在空白處拖曳可建立區塊。
+- 拖曳區塊可移動，裡面的圖示會跟著移動；拖曳邊緣可縮放。
+- 按右鍵可編輯規則、名稱、顏色或刪除；雙擊可直接編輯規則。
+- `Enter` 套用並存檔，`Esc` 放棄這次的所有變更。
 
-### ✨ 核心功能
-- **🎨 美觀區塊**: 在桌面上建立半透明、色彩豐富的區域，將相關檔案與資料夾分門別類。
-- **🧠 智慧自動歸類**: 當檔案降落在桌面時，系統會根據副檔名（如 `.pdf`, `.jpg`, `.docx`）自動將其移至指定區塊。
-- **🖱️ 無干擾交互**: 手動將圖示拖入區塊，系統會自動「學習」該檔案類型的歸類規則。
-- **⌨️ 隱身模式**: 使用 `Ctrl + Shift + D` 即可瞬間切換所有區塊的顯示/隱藏，還您乾淨桌面。
-- **⚡ 極致效能**: 底層 Win32 IPC 技術確保極低的 CPU 與記憶體佔用。
-- **🔒 隱私至上**: 完全在地端執行，無追蹤、無雲端、無資安疑慮。
+區塊放不下的圖示會留在原位，並顯示數量。設定檔位於 `%APPDATA%\DesktopOrg\config.ini`。
 
-### 🛠️ 快速開始
-1. 從 [Releases](https://github.com/Ansallen-apm/desktop-org/releases) 頁面下載最新的 `DesktopOrg.exe`。
-2. 直接執行 `DesktopOrg.exe` 即可。
-3. **操作指南**:
-   - **建立區塊**: 在桌面空白處點擊並拖曳即可畫出區塊。
-   - **修改設定**: 在區塊上點擊右鍵，可更改顏色、名稱或副檔名規則。
-   - **切換顯示**: 在桌面空白處按兩下滑鼠左鍵，或使用快捷鍵 `Ctrl + Shift + D`。
+## English
 
----
+DesktopOrg shows translucent zones behind your Windows desktop icons and arranges the icons into them by your rules. It only moves icons on the desktop; files are never moved, renamed or deleted.
 
-## 🏗️ Build from Source / 源碼編譯
+### Features
+
+- **Sort by rule**: file extensions, folders and shortcuts, even when Windows hides extensions.
+- **Only when you ask**: icons move when you choose "Sort now", never by themselves.
+- **Undo**: put icons back where they were before the last sort.
+- **Out of the way**: zones sit behind the icons, so selecting, dragging and right-clicking work as usual.
+- **Local**: no network access and no administrator rights.
+
+### Usage
+
+Run `DesktopOrg.exe`, then right-click its icon in the notification area.
+
+| Action | How |
+|---|---|
+| Sort | "Sort now" |
+| Undo | "Undo last sort" |
+| Edit zones | "Edit zones" or `Ctrl+Shift+E` |
+| Show or hide zones | Double-click the notification icon, or `Ctrl+Shift+D` |
+
+In edit mode:
+
+- Drag on empty space to add a zone.
+- Drag a zone to move it together with its icons, or drag its edge to resize it.
+- Right-click for rules, name, color and delete; double-click opens the rules.
+- `Enter` applies and saves, `Esc` discards everything.
+
+Icons that do not fit stay where they are and are counted in the result. Settings are stored in `%APPDATA%\DesktopOrg\config.ini`.
+
+## 編譯 / Build
+
+需要 Windows 10 以上，以及含 C++ 工具的 Visual Studio 2022。Requires Windows 10 or later and Visual Studio 2022 with C++ tools.
+
 ```powershell
-.\build.ps1
+.\build.ps1 -Release
 ```
 
-## 📄 License
-MIT License.
+- `src/core`：不依賴 Windows 的邏輯，可在任何平台測試 / platform-independent logic
+- `src/win`：Windows 介面 / Windows code
+- `tests/desktop_check.cpp`：在真正的桌面上操作程式，會更動桌面檔案，只供 CI 使用 / drives the real desktop, for CI only
 
----
-*Created by Antigravity AI Agency*
+規格與設計決策見 [docs/SPEC.md](docs/SPEC.md)。
 
+## License
+
+[MIT](LICENSE)

@@ -8,6 +8,7 @@
 #include "rules.h"
 #include "screen.h"
 #include <shellapi.h>
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 
@@ -122,6 +123,20 @@ static HWND WaitDialog(int id) {  // a DesktopOrg dialog containing the given co
     }, 5000);
     return found;
 }
+// SetDlgItemText cannot change controls of another process.
+static void SetText(HWND dlg, const wchar_t* s) { SendDlgItemMessageW(dlg, IDC_TEXT, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(s)); }
+
+static std::vector<COLORREF> Pixels(const Box& b) {
+    HDC dc = GetDC(nullptr);
+    std::vector<COLORREF> v;
+    for (int y = b.top; y < b.bottom; ++y) for (int x = b.left; x < b.right; ++x) v.push_back(GetPixel(dc, x, y));
+    ReleaseDC(nullptr, dc);
+    return v;
+}
+static int Diff(COLORREF a, COLORREF b) {
+    return std::max({std::abs(GetRValue(a) - GetRValue(b)), std::abs(GetGValue(a) - GetGValue(b)), std::abs(GetBValue(a) - GetBValue(b))});
+}
+
 static HWND EditWindow() { return FindWindowW(L"DesktopOrgEdit", nullptr); }
 static bool OpenEdit(HWND app) {
     PostMessageW(app, WM_COMMAND, CmdEdit, 0);
@@ -149,7 +164,7 @@ static void CheckZonesShown(size_t count, const char* what) {
     }
 }
 
-int wmain_(int argc, wchar_t** argv) {
+int Run(int argc, wchar_t** argv) {
     if (argc < 3 || GetEnvironmentVariableW(L"DESKTOPORG_CI", nullptr, 0) == 0) {
         std::puts("Refusing to run: this test rearranges the desktop. Set DESKTOPORG_CI=1 on a disposable machine.");
         return 2;
@@ -172,7 +187,7 @@ int wmain_(int argc, wchar_t** argv) {
     Check(seen, "all new desktop icons are read with real file names (extensions hidden)");
     std::printf("      icons %d, cell %dx%d, offset %d,%d, snap %d phase %d,%d, auto arrange %d, dpi %d\n", int(d.icons.size()), d.grid.cellW, d.grid.cellH,
                 d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.snap, d.grid.snapPhase.x, d.grid.snapPhase.y, d.autoArrange, DpiAt(PrimaryWorkArea()));
-    if (d.autoArrange) { DesktopView v; Check(v.Connect() && v.DisableAutoArrange(), "auto arrange can be turned off"); }
+    if (d.autoArrange) { DesktopView v; Check(v.Connect() && v.SetAutoArrange(false), "auto arrange can be turned off"); }
 
     // Zones on the right half; the .log zone has room for one icon only.
     Box w = PrimaryWorkArea();
@@ -181,10 +196,10 @@ int wmain_(int argc, wchar_t** argv) {
         Zone z; z.rect = {l, t, l + width, t + height}; z.name = name; z.color = color; z.rules = ParseRules(rules); return z;
     };
     std::vector<Zone> zones{
-        zone(x, w.top + 20, 3 * cw, 3 * ch, L"\x6587\x4EF6", RGB(50, 100, 150), L".pdf"),
-        zone(x + 3 * cw + 20, w.top + 20, 3 * cw, 3 * ch, L"\x5A92\x9AD4", RGB(150, 100, 50), L".jpg"),
-        zone(x, w.top + 40 + 3 * ch, 3 * cw, 2 * ch + 60, L"Folders & links", RGB(70, 140, 90), L"<folder>,<shortcut>"),
-        zone(x + 3 * cw + 20, w.top + 40 + 3 * ch, 2 * cw + 8, 2 * ch + 36, L"Log", RGB(130, 90, 150), L".log")};
+        zone(x, w.top + 100, 3 * cw, 3 * ch, L"\x6587\x4EF6", RGB(50, 100, 150), L".pdf"),
+        zone(x + 3 * cw + 20, w.top + 100, 3 * cw, 3 * ch, L"\x5A92\x9AD4", RGB(150, 100, 50), L".jpg"),
+        zone(x, w.top + 120 + 3 * ch, 3 * cw, 2 * ch + 60, L"Folders & links", RGB(70, 140, 90), L"<folder>,<shortcut>"),
+        zone(x + 3 * cw + 20, w.top + 120 + 3 * ch, 2 * cw + 8, 2 * ch + 36, L"Log", RGB(130, 90, 150), L".log")};
     zones[3].rect.right = zones[3].rect.left + (d.grid.snap ? 2 * cw + 7 : cw + 8);
     zones[3].rect.bottom = zones[3].rect.top + (d.grid.snap ? 2 * ch + 35 : ch + 36);
     ConfigStore store(ConfigStore::DefaultPath());
@@ -221,12 +236,34 @@ int wmain_(int argc, wchar_t** argv) {
         if (t == 3) logs += in; else if (t >= 0) inside += in;
     }
     Check(inside == 7, "pdf, jpg, folder and shortcut icons are inside their zones");
-    Check(logs >= 1, "log zone takes what fits");
-    if (!d.grid.snap) Check(logs == 1, "the log that does not fit stays outside");
+    Check(logs == 1, "log zone takes the one icon that fits");
     Check(Near(at[L"dorg note.txt"], start[desk + L"dorg note.txt"]), "unmatched icon did not move");
     Pt a = at[L"dorg A.PDF"], b2 = at[L"dorg b2.pdf"], b10 = at[L"dorg b10.pdf"];
     auto order = [](Pt q, Pt r) { return q.y < r.y - 5 || (std::abs(q.y - r.y) <= 5 && q.x < r.x); };
     Check(order(a, b2) && order(b2, b10), "natural name order: A, b2, b10");
+
+    // What is on screen: compare the desktop with zones shown and hidden.
+    {
+        const Zone& z = shown[2];
+        Box empty{z.rect.right - 24, z.rect.bottom - 24, z.rect.right - 8, z.rect.bottom - 8};
+        Pt ip = at[L"dorg folder"];
+        Box icon{ip.x, ip.y, ip.x + 48, ip.y + 48};
+        auto bgOn = Pixels(empty), icOn = Pixels(icon);
+        PostMessageW(app, WM_COMMAND, CmdToggle, 0);
+        Pump(1500);
+        auto bgOff = Pixels(empty), icOff = Pixels(icon);
+        PostMessageW(app, WM_COMMAND, CmdToggle, 0);
+        Pump(1500);
+        auto mix = [](int c, int back) { return (c * 110 + back * 145) / 255; };
+        int blended = 0, kept = 0;
+        for (size_t i = 0; i < bgOn.size(); ++i)
+            blended += Diff(bgOn[i], RGB(mix(GetRValue(z.color), GetRValue(bgOff[i])), mix(GetGValue(z.color), GetGValue(bgOff[i])),
+                                         mix(GetBValue(z.color), GetBValue(bgOff[i])))) <= 4;
+        for (size_t i = 0; i < icOn.size(); ++i) kept += Diff(icOn[i], icOff[i]) <= 2;
+        std::printf("      zone %06lx, wallpaper %06lx, blended %d/%d; icon pixels unchanged %d/%d\n", bgOn[0], bgOff[0], blended, int(bgOn.size()), kept, int(icOn.size()));
+        Check(blended == int(bgOn.size()), "zone is translucent over the wallpaper");
+        Check(kept > int(icOn.size()) / 10 && kept < int(icOn.size()), "icon is drawn on top of the zone");
+    }
 
     IconPositions sorted = Positions();
     sort();
@@ -235,7 +272,31 @@ int wmain_(int argc, wchar_t** argv) {
     Pump(3000);
     // The second sort moved nothing, so undo still returns to the state before the first.
     Check(Same(start, Positions()), "undo restores every icon");
-    sort();
+
+    // Auto arrange: sorting must ask first, then turn it off.
+    {
+        DesktopView v;
+        v.Connect();
+        Check(v.SetAutoArrange(true), "auto arrange switched on for the test");
+        Pump(1000);
+        IconPositions arranged = Positions();
+        PostMessageW(app, WM_COMMAND, CmdSort, 0);
+        HWND box = nullptr;
+        Check(WaitFor([&] { box = FindWindowW(L"#32770", L"DesktopOrg"); return box && IsWindowVisible(box); }, 5000), "sorting asks about auto arrange");
+        if (box) PostMessageW(box, WM_COMMAND, IDNO, 0);
+        Pump(1500);
+        Check(Same(arranged, Positions()), "answering No changes nothing");
+        PostMessageW(app, WM_COMMAND, CmdSort, 0);
+        WaitFor([&] { box = FindWindowW(L"#32770", L"DesktopOrg"); return box && IsWindowVisible(box); }, 5000);
+        if (box) PostMessageW(box, WM_COMMAND, IDYES, 0);
+        Pump(3000);
+        Read(d);
+        Check(!d.autoArrange, "answering Yes turns auto arrange off");
+        IconPositions again = Positions();
+        bool same = true;
+        for (const wchar_t* f : {L"dorg A.PDF", L"dorg b2.pdf", L"dorg b10.pdf", L"dorg folder"}) same &= Near(again[desk + f], sorted[desk + f]);
+        Check(same, "and sorts to the same places");
+    }
     sorted = Positions();
 
     // ── edit mode ──
@@ -243,6 +304,7 @@ int wmain_(int argc, wchar_t** argv) {
     Check(OpenEdit(app), "edit mode opens");
     Screenshot(L"3-edit");
     Drag(grab, {grab.x - 2 * cw, grab.y + ch});
+    Screenshot(L"3-edit-dragged");
     Key(VK_ESCAPE);
     Check(WaitFor([] { return !EditWindow(); }, 3000), "Esc leaves edit mode");
     Pump(1500);
@@ -250,19 +312,19 @@ int wmain_(int argc, wchar_t** argv) {
 
     Check(OpenEdit(app), "edit mode opens again");
     Drag(grab, {grab.x - 2 * cw, grab.y + ch});
-    Pt c1{w.left + 5 * cw, w.top + 4 * ch}, c2{c1.x + 2 * cw, c1.y + ch};
+    Pt c1{w.left + 2 * cw - 10, w.top + 4 * ch}, c2{c1.x + 2 * cw, c1.y + ch * 26 / 10};
     Drag(c1, c2);
     HWND name = WaitDialog(IDC_PROMPT);
     Check(name != nullptr, "drawing a zone asks for its name");
     if (name) {
-        SetDlgItemTextW(name, IDC_TEXT, L"\x65B0\x5340");
+        SetText(name, L"\x65B0\x5340");
         PostMessageW(name, WM_COMMAND, IDOK, 0);
         WaitFor([&] { return !IsWindow(name); }, 3000);
         HWND rules = WaitDialog(IDC_FOLDER);
         Check(rules != nullptr, "then for its rules");
         if (rules) {
             Screenshot(L"4-rules");
-            SetDlgItemTextW(rules, IDC_TEXT, L"TXT, .md");
+            SetText(rules, L"TXT, .md");
             PostMessageW(rules, WM_COMMAND, IDOK, 0);
             WaitFor([&] { return !IsWindow(rules); }, 3000);
         }
@@ -276,6 +338,7 @@ int wmain_(int argc, wchar_t** argv) {
     Check(saved.zones.size() == 5 && saved.zones[4].name == L"\x65B0\x5340" &&
           saved.zones[4].rules == std::vector<std::wstring>{L".txt", L".md"}, "new zone is saved with its rules");
     Pt moved{saved.zones[0].rect.left - zones[0].rect.left, saved.zones[0].rect.top - zones[0].rect.top};
+    std::printf("      moved %d,%d; zones %d; last \"%ls\" rules %d\n", moved.x, moved.y, int(saved.zones.size()), saved.zones.back().name.c_str(), int(saved.zones.back().rules.size()));
     Check(Near(moved, {-2 * cw, ch}, 3), "zone moved by the dragged distance");
     IconPositions after = Positions();
     bool followed = true;
@@ -323,5 +386,5 @@ int wmain_(int argc, wchar_t** argv) {
 int main() {
     int n = 0;
     wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
-    return wmain_(n, a);
+    return Run(n, a);
 }

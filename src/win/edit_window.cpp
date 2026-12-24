@@ -116,6 +116,11 @@ INT_PTR CALLBACK EditWindow::BarProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         SetDlgItemTextW(dlg, IDCANCEL, T(S::Cancel));
         return FALSE;
     }
+    if (msg == WM_LBUTTONDOWN) {  // it may cover a zone, so let it be dragged away
+        ReleaseCapture();
+        SendMessageW(dlg, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        return TRUE;
+    }
     if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
         reinterpret_cast<EditWindow*>(GetWindowLongPtrW(dlg, DWLP_USER))->Finish(LOWORD(wp) == IDOK);
         return TRUE;

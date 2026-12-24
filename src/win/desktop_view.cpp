@@ -92,7 +92,7 @@ bool DesktopView::Read(DesktopIcons& out) const {
     for (int i = 0; i < count; ++i) {
         PITEMID_CHILD raw = nullptr;
         if (FAILED(m_view->Item(i, &raw)) || !raw) continue;  // vanished meanwhile
-        PidlPtr pidl(raw);
+        PidlPtr pidl((ITEMIDLIST_RELATIVE*)raw);  // C cast: drops the SDK's __unaligned
         POINT p{};
         IconInfo info;
         if (FAILED(m_view->GetItemPosition(raw, &p))) continue;
@@ -119,10 +119,11 @@ bool DesktopView::Read(DesktopIcons& out) const {
     return true;
 }
 
-bool DesktopView::DisableAutoArrange() const {
-    if (!m_view || FAILED(m_view->SetCurrentFolderFlags(FWF_AUTOARRANGE, 0))) return false;
+bool DesktopView::SetAutoArrange(bool on) const {
+    const DWORD want = on ? FWF_AUTOARRANGE : 0;
+    if (!m_view || FAILED(m_view->SetCurrentFolderFlags(FWF_AUTOARRANGE, want))) return false;
     DWORD flags = 0;
-    return SUCCEEDED(m_view->GetCurrentFolderFlags(&flags)) && !(flags & FWF_AUTOARRANGE);
+    return SUCCEEDED(m_view->GetCurrentFolderFlags(&flags)) && (flags & FWF_AUTOARRANGE) == want;
 }
 
 bool DesktopView::Position(const DesktopIcons& d, const std::vector<IconMove>& moves) const {
