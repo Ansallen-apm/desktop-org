@@ -83,24 +83,19 @@ TEST(Screen, OffScreenZoneComesBack) {
     Box w = PrimaryWorkArea(), inside{w.left + 5, w.top + 5, w.left + 100, w.top + 100};
     EXPECT_EQ(BringOnScreen(inside), inside);
 }
-TEST(Painter, TranslucentWithOpaqueTitle) {
-    Zone z; z.rect = {0, 0, 200, 150}; z.color = RGB(200, 100, 50); z.name = L"Media";
-    HBITMAP b = RenderZone(z, 96);
-    ASSERT_TRUE(b);
-    DIBSECTION d{};
-    GetObjectW(b, sizeof(d), &d);
-    auto* px = static_cast<DWORD*>(d.dsBm.bmBits);
-    DWORD mid = px[100 * 200 + 100];
-    EXPECT_EQ(mid >> 24, 110u);
-    EXPECT_EQ(mid >> 16 & 0xFF, 200u * 110 / 255);
-    int solid = 0;
-    for (int i = 200 * 4; i < 200 * 28; ++i) {
-        DWORD a = px[i] >> 24;
-        for (int s = 0; s < 24; s += 8) ASSERT_LE(px[i] >> s & 0xFF, a);  // valid premultiplied color
-        solid += a > 240;
-    }
-    EXPECT_GT(solid, 20);
-    DeleteObject(b);
+TEST(Painter, TitleIsReadable) {
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, 200, 100);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    PaintZoneBody(dc, {0, 32, 200, 100}, RGB(200, 100, 50));
+    PaintZoneTitle(dc, {0, 0, 200, 32}, RGB(200, 100, 50), L"Media", 96);
+    EXPECT_EQ(GetPixel(dc, 100, 60), RGB(200, 100, 50));
+    EXPECT_EQ(GetPixel(dc, 0, 60), RGB(255, 255, 255));
+    EXPECT_EQ(GetPixel(dc, 2, 2), RGB(120, 60, 30));
+    int white = 0;
+    for (int y = 0; y < 32; ++y) for (int x = 0; x < 200; ++x) white += GetGValue(GetPixel(dc, x, y)) > 230;
+    EXPECT_GT(white, 20);
+    SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(nullptr, screen);
 }
 TEST(Autostart, OnOff) {
     const wchar_t* name = L"DesktopOrgUnitTest";

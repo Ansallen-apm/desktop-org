@@ -1,8 +1,12 @@
 #include "backdrop.h"
 #include "screen.h"
 #include "zone_painter.h"
+#include <algorithm>
 
-static const wchar_t kClass[] = L"DesktopOrgZone";
+static const wchar_t kBodyClass[] = L"DesktopOrgZone", kTitleClass[] = L"DesktopOrgTitle";
+static const BYTE kBodyAlpha = 110, kTitleAlpha = 210;
+
+struct ZonePart { COLORREF color; std::wstring title; int dpi; bool isTitle; };
 
 struct DesktopHost {
     HWND parent = nullptr;    // window that hosts our zones, null = not found
@@ -42,46 +46,57 @@ static DesktopHost FindHost() {
 }
 
 static LRESULT CALLBACK ZoneProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    auto* part = reinterpret_cast<ZonePart*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+    case WM_NCHITTEST: return HTTRANSPARENT;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT r;
+        GetClientRect(hwnd, &r);
+        if (part && part->isTitle) PaintZoneTitle(dc, r, part->color, part->title, part->dpi);
+        else if (part) PaintZoneBody(dc, r, part->color);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_NCDESTROY:  // also reached when Explorer takes our windows down with it
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        delete part;
+        break;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static bool RegisterZoneClass() {
-    static ATOM atom = [] {
+static bool RegisterZoneClasses() {
+    static const bool ok = [] {
         WNDCLASSW wc{};
         wc.lpfnWndProc = ZoneProc;
         wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = kClass;
-        return RegisterClassW(&wc);
+        wc.lpszClassName = kBodyClass;
+        bool body = RegisterClassW(&wc) != 0;
+        wc.lpszClassName = kTitleClass;
+        return body && RegisterClassW(&wc) != 0;
     }();
-    return atom != 0;
+    return ok;
 }
 
-static HWND CreateZoneWindow(const Zone& z, const DesktopHost& host) {
-    const Box& r = z.rect;
+// Uses a constant alpha per window: the 24H2 desktop silently ignores UpdateLayeredWindow content.
+static HWND CreatePart(const Box& r, const ZonePart& part, const DesktopHost& host) {
     POINT pos{r.left, r.top};
     DWORD style = WS_POPUP, ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     if (host.parent) {
         style = WS_CHILD;
         MapWindowPoints(nullptr, host.parent, &pos, 1);
     }
-    HWND hwnd = CreateWindowExW(ex, kClass, L"", style, pos.x, pos.y, r.Width(), r.Height(),
+    HWND hwnd = CreateWindowExW(ex, part.isTitle ? kTitleClass : kBodyClass, L"", style, pos.x, pos.y, r.Width(), r.Height(),
                                 host.parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd) return nullptr;
-
-    bool ok = false;
-    if (HBITMAP bmp = RenderZone(z, DpiAt(r))) {
-        HDC dc = CreateCompatibleDC(nullptr);
-        HGDIOBJ old = SelectObject(dc, bmp);
-        POINT src{0, 0};
-        SIZE size{r.Width(), r.Height()};
-        BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        ok = UpdateLayeredWindow(hwnd, nullptr, nullptr, &size, dc, &src, 0, &blend, ULW_ALPHA) != FALSE;
-        SelectObject(dc, old);
-        DeleteDC(dc);
-        DeleteObject(bmp);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(new ZonePart(part)));
+    if (!SetLayeredWindowAttributes(hwnd, 0, part.isTitle ? kTitleAlpha : kBodyAlpha, LWA_ALPHA)) {
+        DestroyWindow(hwnd);
+        return nullptr;
     }
-    if (!ok) { DestroyWindow(hwnd); return nullptr; }
     SetWindowPos(hwnd, host.parent ? host.above : HWND_BOTTOM, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     return hwnd;
@@ -89,7 +104,7 @@ static HWND CreateZoneWindow(const Zone& z, const DesktopHost& host) {
 
 bool Backdrop::Show(const std::vector<Zone>& zones) {
     Clear();
-    if (!RegisterZoneClass()) return false;
+    if (!RegisterZoneClasses()) return false;
     DesktopHost host = FindHost();
     for (int pass = 0; pass < 2; ++pass) {
         m_fallback = !host.parent;
@@ -98,10 +113,16 @@ bool Backdrop::Show(const std::vector<Zone>& zones) {
         bool ok = true;
         // Placed below the previous one each time, so go from the topmost zone down.
         for (size_t i = zones.size(); ok && i-- > 0;) {
-            HWND w = CreateZoneWindow(zones[i], host);
-            if (!w) { ok = false; break; }
-            m_windows.push_back(w);
-            if (host.parent) host.above = w;
+            const Box& r = zones[i].rect;
+            const int dpi = DpiAt(r), split = std::min(r.top + TitleHeight(dpi), r.bottom);
+            for (bool title : {true, false}) {
+                Box part = title ? Box{r.left, r.top, r.right, split} : Box{r.left, split, r.right, r.bottom};
+                if (part.Height() <= 0) continue;
+                HWND w = CreatePart(part, {zones[i].color, zones[i].name, dpi, title}, host);
+                if (!w) { ok = false; break; }
+                m_windows.push_back(w);
+                if (host.parent) host.above = w;
+            }
         }
         if (ok) return true;
         Clear();

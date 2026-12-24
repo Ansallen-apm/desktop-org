@@ -39,7 +39,6 @@ jobs:
           Start-Sleep 8
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Start-Sleep 1
-          & build\Release\probe.exe | ForEach-Object { "PROBE $_" }
           New-Item -ItemType Directory shots -Force | Out-Null
           & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots"
           $code = $LASTEXITCODE
