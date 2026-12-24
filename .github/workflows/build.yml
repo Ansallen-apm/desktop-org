@@ -1,0 +1,62 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        # 2022 has the Windows 10 desktop layout, 2025 the Windows 11 24H2 one.
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Desktop check
+        shell: pwsh
+        env:
+          DESKTOPORG_CI: 1
+        run: |
+          $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+          Set-ItemProperty $adv HideFileExt 1
+          Set-ItemProperty $adv HideIcons 0
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+          Start-Sleep 8
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep 1
+          New-Item -ItemType Directory shots -Force | Out-Null
+          & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots"
+          $code = $LASTEXITCODE
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots\*.bmp | ForEach-Object {
+            $i = [Drawing.Image]::FromFile($_.FullName)
+            $i.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $i.Dispose(); Remove-Item $_
+          }
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: DesktopOrg
+          path: build/Release/DesktopOrg.exe

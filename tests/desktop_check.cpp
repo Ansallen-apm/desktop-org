@@ -1,0 +1,327 @@
+// End-to-end check against a real Explorer desktop. It creates desktop files, replaces the settings file
+// and controls the mouse, so it only runs when DESKTOPORG_CI=1.
+//   desktop_check <DesktopOrg.exe> <output directory>
+#include "actions.h"
+#include "commands.h"
+#include "config_store.h"
+#include "resource.h"
+#include "rules.h"
+#include "screen.h"
+#include <shellapi.h>
+#include <cstdio>
+#include <functional>
+
+static int g_failed = 0;
+static std::wstring g_out;
+
+static void Check(bool ok, const char* what) {
+    std::printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    std::fflush(stdout);
+    if (!ok) ++g_failed;
+}
+
+static void Pump(int ms) {
+    DWORD end = GetTickCount() + ms;
+    do {
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        Sleep(20);
+    } while (GetTickCount() < end);
+}
+static bool WaitFor(const std::function<bool()>& f, int ms = 15000) {
+    for (DWORD start = GetTickCount(); GetTickCount() - start < DWORD(ms); Pump(100)) if (f()) return true;
+    return false;
+}
+
+static void Screenshot(const wchar_t* name) {
+    Box v = VirtualScreen();
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), v.Width(), v.Height(), 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    BitBlt(dc, 0, 0, v.Width(), v.Height(), screen, v.left, v.top, SRCCOPY | CAPTUREBLT);
+    GdiFlush();
+    DWORD size = DWORD(v.Width()) * v.Height() * 4, n = 0;
+    BITMAPFILEHEADER fh{0x4D42, DWORD(sizeof(fh) + sizeof(BITMAPINFOHEADER)) + size, 0, 0, sizeof(fh) + sizeof(BITMAPINFOHEADER)};
+    HANDLE f = CreateFileW((g_out + L"\\" + name + L".bmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    WriteFile(f, &fh, sizeof(fh), &n, nullptr);
+    WriteFile(f, &bi.bmiHeader, sizeof(BITMAPINFOHEADER), &n, nullptr);
+    WriteFile(f, bits, size, &n, nullptr);
+    CloseHandle(f);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+}
+
+static bool Read(DesktopIcons& d) { DesktopView v; return v.Connect() && v.Read(d); }
+static IconPositions Positions() {
+    DesktopIcons d;
+    IconPositions r;
+    if (Read(d)) for (auto& i : d.icons) r[i.id] = i.pos;
+    return r;
+}
+static bool Near(Pt a, Pt b, int tol = 2) { return std::abs(a.x - b.x) <= tol && std::abs(a.y - b.y) <= tol; }
+static bool Same(const IconPositions& a, const IconPositions& b) {
+    if (a.empty() || a.size() != b.size()) return false;
+    for (auto& e : a) { auto it = b.find(e.first); if (it == b.end() || !Near(e.second, it->second)) return false; }
+    return true;
+}
+
+static std::vector<HWND> ZoneWindows() {
+    std::vector<HWND> r;
+    auto collect = [](HWND h, LPARAM lp) -> BOOL {
+        wchar_t c[64];
+        GetClassNameW(h, c, 64);
+        if (!lstrcmpW(c, L"DesktopOrgZone")) reinterpret_cast<std::vector<HWND>*>(lp)->push_back(h);
+        return TRUE;
+    };
+    struct Ctx { std::vector<HWND>* r; WNDENUMPROC f; } ctx{&r, collect};
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        c->f(h, reinterpret_cast<LPARAM>(c->r));
+        EnumChildWindows(h, c->f, reinterpret_cast<LPARAM>(c->r));
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return r;
+}
+
+static void Mouse(DWORD flags, int x, int y) {
+    Box v = VirtualScreen();
+    INPUT i{};
+    i.type = INPUT_MOUSE;
+    i.mi.dx = LONG((x - v.left) * 65536LL / v.Width() + 1);
+    i.mi.dy = LONG((y - v.top) * 65536LL / v.Height() + 1);
+    i.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE | flags;
+    SendInput(1, &i, sizeof(i));
+    Pump(60);
+}
+static void Drag(Pt a, Pt b) {
+    Mouse(0, a.x, a.y);
+    Mouse(MOUSEEVENTF_LEFTDOWN, a.x, a.y);
+    Mouse(0, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    Mouse(0, b.x, b.y);
+    Mouse(MOUSEEVENTF_LEFTUP, b.x, b.y);
+}
+static void Key(WORD vk) {
+    INPUT i[2]{};
+    i[0].type = i[1].type = INPUT_KEYBOARD;
+    i[0].ki.wVk = i[1].ki.wVk = vk;
+    i[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, i, sizeof(INPUT));
+    Pump(300);
+}
+static HWND WaitDialog(int id) {  // a DesktopOrg dialog containing the given control
+    HWND found = nullptr;
+    WaitFor([&] {
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"#32770", nullptr)) != nullptr;)
+            if (IsWindowVisible(h) && GetDlgItem(h, id) && GetDlgItem(h, IDC_TEXT)) { found = h; return true; }
+        return false;
+    }, 5000);
+    return found;
+}
+static HWND EditWindow() { return FindWindowW(L"DesktopOrgEdit", nullptr); }
+static bool OpenEdit(HWND app) {
+    PostMessageW(app, WM_COMMAND, CmdEdit, 0);
+    bool ok = WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); });
+    Pump(500);
+    return ok;
+}
+
+static void CheckZonesShown(size_t count, const char* what) {
+    WaitFor([&] { return ZoneWindows().size() == count; });
+    auto w = ZoneWindows();
+    Check(w.size() == count, what);
+    if (w.empty()) return;
+    HWND parent = GetAncestor(w[0], GA_PARENT), progman = FindWindowW(L"Progman", nullptr);
+    wchar_t c[64] = L"";
+    GetClassNameW(parent, c, 64);
+    std::printf("      zone parent: %ls\n", c);
+    Check(parent == progman || !lstrcmpW(c, L"WorkerW"), "zones live inside the desktop");
+    if (HWND view = FindWindowExW(parent, nullptr, L"SHELLDLL_DefView", nullptr)) {
+        bool below = false;
+        for (HWND h = view; h; h = GetWindow(h, GW_HWNDNEXT)) below |= h == w[0];
+        Check(below, "zones are below the icon layer");
+    } else {
+        Check(FindWindowExW(w[0], nullptr, L"SHELLDLL_DefView", nullptr) == nullptr, "zones are in the wallpaper layer");
+    }
+}
+
+int wmain_(int argc, wchar_t** argv) {
+    if (argc < 3 || GetEnvironmentVariableW(L"DESKTOPORG_CI", nullptr, 0) == 0) {
+        std::puts("Refusing to run: this test rearranges the desktop. Set DESKTOPORG_CI=1 on a disposable machine.");
+        return 2;
+    }
+    g_out = argv[2];
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    PWSTR p = nullptr;
+    SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &p);
+    const std::wstring desk = std::wstring(p) + L"\\";
+    CoTaskMemFree(p);
+    const wchar_t* files[] = {L"dorg b10.pdf", L"dorg b2.pdf", L"dorg A.PDF", L"dorg \x5831\x50F9.jpg", L"dorg \x03B1\x05D0.jpg",
+                              L"dorg site.url", L"dorg note.txt", L"dorg o1.log", L"dorg o2.log"};
+    for (auto f : files) CloseHandle(CreateFileW((desk + f).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+    CreateDirectoryW((desk + L"dorg folder").c_str(), nullptr);
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
+
+    DesktopIcons d;
+    bool seen = WaitFor([&] { if (!Read(d)) return false; int n = 0; for (auto& i : d.icons) n += i.name.rfind(L"dorg ", 0) == 0; return n == 10; }, 30000);
+    Check(seen, "all new desktop icons are read with real file names (extensions hidden)");
+    std::printf("      icons %d, cell %dx%d, offset %d,%d, snap %d phase %d,%d, auto arrange %d, dpi %d\n", int(d.icons.size()), d.grid.cellW, d.grid.cellH,
+                d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.snap, d.grid.snapPhase.x, d.grid.snapPhase.y, d.autoArrange, DpiAt(PrimaryWorkArea()));
+    if (d.autoArrange) { DesktopView v; Check(v.Connect() && v.DisableAutoArrange(), "auto arrange can be turned off"); }
+
+    // Zones on the right half; the .log zone has room for one icon only.
+    Box w = PrimaryWorkArea();
+    int cw = d.grid.cellW, ch = d.grid.cellH, x = w.right - 7 * cw;
+    auto zone = [&](int l, int t, int width, int height, const wchar_t* name, COLORREF color, const wchar_t* rules) {
+        Zone z; z.rect = {l, t, l + width, t + height}; z.name = name; z.color = color; z.rules = ParseRules(rules); return z;
+    };
+    std::vector<Zone> zones{
+        zone(x, w.top + 20, 3 * cw, 3 * ch, L"\x6587\x4EF6", RGB(50, 100, 150), L".pdf"),
+        zone(x + 3 * cw + 20, w.top + 20, 3 * cw, 3 * ch, L"\x5A92\x9AD4", RGB(150, 100, 50), L".jpg"),
+        zone(x, w.top + 40 + 3 * ch, 3 * cw, 2 * ch + 60, L"Folders & links", RGB(70, 140, 90), L"<folder>,<shortcut>"),
+        zone(x + 3 * cw + 20, w.top + 40 + 3 * ch, 2 * cw + 8, 2 * ch + 36, L"Log", RGB(130, 90, 150), L".log")};
+    zones[3].rect.right = zones[3].rect.left + (d.grid.snap ? 2 * cw + 7 : cw + 8);
+    zones[3].rect.bottom = zones[3].rect.top + (d.grid.snap ? 2 * ch + 35 : ch + 36);
+    ConfigStore store(ConfigStore::DefaultPath());
+    Check(store.Save(zones), "settings written");
+
+    IconPositions start = Positions();
+    ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
+    HWND app = nullptr;
+    Check(WaitFor([&] { return (app = FindWindowW(kMainClass, nullptr)) != nullptr; }), "program starts");
+    if (!app) return 1;
+    CheckZonesShown(4, "four zones shown");
+    Pump(1500);
+    Check(Same(start, Positions()), "starting the program moves no icon");
+    Screenshot(L"1-started");
+
+    ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
+    Pump(1500);
+    HWND first = FindWindowExW(nullptr, nullptr, kMainClass, nullptr);
+    Check(first == app && !FindWindowExW(nullptr, first, kMainClass, nullptr), "second start does not open a second copy");
+
+    auto sort = [&] { PostMessageW(app, WM_COMMAND, CmdSort, 0); Pump(3000); };
+    sort();
+    Screenshot(L"2-sorted");
+    Read(d);
+    auto shown = BringOnScreen(zones);
+    int inside = 0, logs = 0;
+    std::map<std::wstring, Pt> at;
+    for (auto& i : d.icons) {
+        if (i.name.rfind(L"dorg ", 0) != 0) continue;
+        at[i.name] = i.pos;
+        int t = FindTargetZone(shown, i.kind, i.name);
+        bool in = t >= 0 && shown[t].rect.Contains(OccupiedArea(d.grid, i.pos));
+        std::printf("      %-9s zone %d  at %d,%d\n", in ? "inside" : "outside", t, i.pos.x, i.pos.y);
+        if (t == 3) logs += in; else if (t >= 0) inside += in;
+    }
+    Check(inside == 7, "pdf, jpg, folder and shortcut icons are inside their zones");
+    Check(logs >= 1, "log zone takes what fits");
+    if (!d.grid.snap) Check(logs == 1, "the log that does not fit stays outside");
+    Check(Near(at[L"dorg note.txt"], start[desk + L"dorg note.txt"]), "unmatched icon did not move");
+    Pt a = at[L"dorg A.PDF"], b2 = at[L"dorg b2.pdf"], b10 = at[L"dorg b10.pdf"];
+    auto order = [](Pt q, Pt r) { return q.y < r.y - 5 || (std::abs(q.y - r.y) <= 5 && q.x < r.x); };
+    Check(order(a, b2) && order(b2, b10), "natural name order: A, b2, b10");
+
+    IconPositions sorted = Positions();
+    sort();
+    Check(Same(sorted, Positions()), "sorting twice changes nothing");
+    PostMessageW(app, WM_COMMAND, CmdUndo, 0);
+    Pump(3000);
+    // The second sort moved nothing, so undo still returns to the state before the first.
+    Check(Same(start, Positions()), "undo restores every icon");
+    sort();
+    sorted = Positions();
+
+    // ── edit mode ──
+    Pt grab{zones[0].rect.left + 2 * cw, zones[0].rect.top + 12};
+    Check(OpenEdit(app), "edit mode opens");
+    Screenshot(L"3-edit");
+    Drag(grab, {grab.x - 2 * cw, grab.y + ch});
+    Key(VK_ESCAPE);
+    Check(WaitFor([] { return !EditWindow(); }, 3000), "Esc leaves edit mode");
+    Pump(1500);
+    Check(Same(sorted, Positions()) && store.Load().zones[0].rect == zones[0].rect, "Esc discards all changes");
+
+    Check(OpenEdit(app), "edit mode opens again");
+    Drag(grab, {grab.x - 2 * cw, grab.y + ch});
+    Pt c1{w.left + 5 * cw, w.top + 4 * ch}, c2{c1.x + 2 * cw, c1.y + ch};
+    Drag(c1, c2);
+    HWND name = WaitDialog(IDC_PROMPT);
+    Check(name != nullptr, "drawing a zone asks for its name");
+    if (name) {
+        SetDlgItemTextW(name, IDC_TEXT, L"\x65B0\x5340");
+        PostMessageW(name, WM_COMMAND, IDOK, 0);
+        WaitFor([&] { return !IsWindow(name); }, 3000);
+        HWND rules = WaitDialog(IDC_FOLDER);
+        Check(rules != nullptr, "then for its rules");
+        if (rules) {
+            Screenshot(L"4-rules");
+            SetDlgItemTextW(rules, IDC_TEXT, L"TXT, .md");
+            PostMessageW(rules, WM_COMMAND, IDOK, 0);
+            WaitFor([&] { return !IsWindow(rules); }, 3000);
+        }
+    }
+    Pump(300);
+    SetForegroundWindow(EditWindow());
+    Key(VK_RETURN);
+    Check(WaitFor([] { return !EditWindow(); }, 3000), "Enter applies");
+    Pump(3000);
+    LoadedConfig saved = store.Load();
+    Check(saved.zones.size() == 5 && saved.zones[4].name == L"\x65B0\x5340" &&
+          saved.zones[4].rules == std::vector<std::wstring>{L".txt", L".md"}, "new zone is saved with its rules");
+    Pt moved{saved.zones[0].rect.left - zones[0].rect.left, saved.zones[0].rect.top - zones[0].rect.top};
+    Check(Near(moved, {-2 * cw, ch}, 3), "zone moved by the dragged distance");
+    IconPositions after = Positions();
+    bool followed = true;
+    for (const wchar_t* f : {L"dorg A.PDF", L"dorg b2.pdf", L"dorg b10.pdf"}) {
+        Pt o = sorted[desk + f], n = after[desk + f];
+        followed &= Near({n.x - o.x, n.y - o.y}, moved, 3);
+    }
+    Check(followed, "icons moved with their zone");
+    CheckZonesShown(5, "five zones shown after editing");
+    Screenshot(L"5-edited");
+
+    PostMessageW(app, WM_COMMAND, CmdToggle, 0);
+    Check(WaitFor([] { return ZoneWindows().empty(); }, 5000), "zones can be hidden");
+    PostMessageW(app, WM_COMMAND, CmdToggle, 0);
+    CheckZonesShown(5, "and shown again");
+
+    // ── Explorer restart ──
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(tray, &pid);
+    HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    TerminateProcess(proc, 1);
+    WaitForSingleObject(proc, 5000);
+    CloseHandle(proc);
+    Pump(3000);
+    if (!FindWindowW(L"Shell_TrayWnd", nullptr)) ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
+    Check(WaitFor([] { return FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr; }, 30000), "Explorer is back");
+    Pump(5000);
+    Check(IsWindow(app) != FALSE, "program survives an Explorer restart");
+    CheckZonesShown(5, "zones return after an Explorer restart");
+    WaitFor([] { return Positions().size() >= 10; }, 20000);
+    sort();
+    Screenshot(L"6-after-explorer-restart");
+    Read(d);
+    bool note = false;
+    for (auto& i : d.icons) if (i.name == L"dorg note.txt") note = saved.zones[4].rect.Contains(OccupiedArea(d.grid, i.pos));
+    Check(note, "sorting works after the restart, using the new rule");
+
+    PostMessageW(app, WM_COMMAND, CmdExit, 0);
+    Check(WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); }), "exit removes everything");
+    std::printf("\n%d failure(s)\n", g_failed);
+    return g_failed ? 1 : 0;
+}
+
+int main() {
+    int n = 0;
+    wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
+    return wmain_(n, a);
+}

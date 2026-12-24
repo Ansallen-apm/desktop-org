@@ -1,48 +1,68 @@
-cmake_minimum_required(VERSION 3.15)
-project(DesktopOrg VERSION 0.2.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.16)
+project(DesktopOrg VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(DESKTOPORG_TESTS "Build tests" ON)
 
-# Windows subsystem (no console)
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /SUBSYSTEM:WINDOWS")
+if(MSVC)
+    add_compile_options(/W4 /utf-8 /permissive-)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # single-file exe
+    set(gtest_force_shared_crt OFF CACHE BOOL "" FORCE)
+else()
+    add_compile_options(-Wall -Wextra)
+endif()
 
-# Include directory
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+# Platform-independent logic
+add_library(desktoporg_core STATIC
+    src/core/rules.cpp src/core/sort_planner.cpp src/core/config_format.cpp src/core/zone_editor.cpp)
+target_include_directories(desktoporg_core PUBLIC src/core)
 
-# Core Source files (excluding main.cpp for testing)
-set(CORE_SOURCES
-    src/desktop_hooker.cpp
-    src/zone_manager.cpp
-    src/icon_manager.cpp
-    src/auto_sorter.cpp
-    src/config_manager.cpp
-    src/dialog_helper.cpp
-)
+if(WIN32)
+    enable_language(RC)
+    add_library(desktoporg_win STATIC
+        src/win/strings.cpp src/win/desktop_view.cpp src/win/backdrop.cpp src/win/zone_painter.cpp
+        src/win/config_store.cpp src/win/dialogs.cpp src/win/edit_window.cpp src/win/screen.cpp src/win/autostart.cpp src/win/actions.cpp)
+    target_include_directories(desktoporg_win PUBLIC src/win res)
+    target_compile_definitions(desktoporg_win PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+        _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006)
+    target_link_libraries(desktoporg_win PUBLIC desktoporg_core
+        user32 gdi32 shell32 shlwapi ole32 oleaut32 uuid comctl32 comdlg32 advapi32 shcore)
 
-# Main Executable
-add_executable(DesktopOrg WIN32 src/main.cpp ${CORE_SOURCES})
+    add_executable(DesktopOrg WIN32 src/win/main.cpp res/app.rc)
+    target_link_libraries(DesktopOrg PRIVATE desktoporg_win)
+    if(MSVC)
+        target_link_options(DesktopOrg PRIVATE /MANIFEST:NO)  # res/app.rc embeds our own
+    else()
+        target_link_options(DesktopOrg PRIVATE -static)
+    endif()
+endif()
 
-# Link Windows libraries
-# comdlg32 = ChooseColor dialog
-# shell32  = Shell_NotifyIcon + SHGetFolderPath
-# comctl32 = Common controls (ListView messages)
-target_link_libraries(DesktopOrg PRIVATE user32 gdi32 shell32 comctl32 comdlg32)
+if(DESKTOPORG_TESTS)
+    enable_testing()
+    include(FetchContent)
+    FetchContent_Declare(googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip)
+    FetchContent_MakeAvailable(googletest)
 
-# --- Unit Tests ---
-include(FetchContent)
-FetchContent_Declare(
-  googletest
-  URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
-)
-FetchContent_MakeAvailable(googletest)
+    add_executable(core_tests tests/core_tests.cpp)
+    target_link_libraries(core_tests PRIVATE desktoporg_core gtest_main)
+    add_test(NAME core COMMAND core_tests)
 
-add_executable(DesktopOrgTests 
-    tests/test_zone_manager.cpp 
-    tests/test_config_manager.cpp
-    tests/test_auto_sorter.cpp
-    ${CORE_SOURCES}
-)
-target_link_libraries(DesktopOrgTests PRIVATE gtest_main gtest user32 gdi32 shell32 comctl32 comdlg32)
-# Ensure tests compile using C++17
-set_property(TARGET DesktopOrgTests PROPERTY CXX_STANDARD 17)
+    if(WIN32)
+        add_executable(win_tests tests/win_tests.cpp)
+        target_link_libraries(win_tests PRIVATE desktoporg_win gtest_main)
+        add_test(NAME win COMMAND win_tests)
+        # Needs a real Explorer desktop, so it is run explicitly rather than through ctest.
+        add_executable(desktop_check tests/desktop_check.cpp res/app.rc)
+        target_link_libraries(desktop_check PRIVATE desktoporg_win)
+        if(MSVC)
+            target_link_options(desktop_check PRIVATE /MANIFEST:NO)
+        else()
+            target_link_options(core_tests PRIVATE -static)
+            target_link_options(win_tests PRIVATE -static)
+            target_link_options(desktop_check PRIVATE -static)
+        endif()
+    endif()
+endif()

@@ -1,0 +1,60 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "app.ico"
+1 RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 2,0,0,0
+PRODUCTVERSION 2,0,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "DesktopOrg"
+            VALUE "FileVersion", "2.0.0"
+            VALUE "ProductName", "DesktopOrg"
+            VALUE "ProductVersion", "2.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+/* Texts are filled in at run time, see strings.cpp */
+IDD_NAME DIALOGEX 0, 0, 220, 66
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT         "", IDC_PROMPT, 8, 8, 204, 10
+    EDITTEXT      IDC_TEXT, 8, 20, 204, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "", IDOK, 108, 44, 50, 14
+    PUSHBUTTON    "", IDCANCEL, 162, 44, 50, 14
+END
+
+IDD_RULES DIALOGEX 0, 0, 260, 130
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT         "", IDC_PROMPT, 8, 8, 244, 10
+    EDITTEXT      IDC_TEXT, 8, 20, 244, 48, ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL
+    AUTOCHECKBOX  "", IDC_FOLDER, 8, 76, 110, 12
+    AUTOCHECKBOX  "", IDC_SHORTCUT, 124, 76, 128, 12
+    DEFPUSHBUTTON "", IDOK, 148, 108, 50, 14
+    PUSHBUTTON    "", IDCANCEL, 202, 108, 50, 14
+END
+
+IDD_EDITBAR DIALOGEX 0, 0, 330, 40
+STYLE DS_SETFONT | WS_POPUP | WS_BORDER
+EXSTYLE WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT         "", IDC_PROMPT, 8, 6, 206, 30
+    DEFPUSHBUTTON "", IDOK, 220, 13, 50, 14
+    PUSHBUTTON    "", IDCANCEL, 274, 13, 50, 14
+END
