@@ -1,4 +1,6 @@
 #include "desktop_ops.h"
+#include <algorithm>
+#include <cstdlib>
 #include <cstdlib>
 #include <utility>
 
