@@ -1,10 +1,13 @@
 #include "desktop_ops.h"
 #include <algorithm>
 #include <cstdlib>
-#include <cstdlib>
 #include <utility>
 
 static int Mod(int v, int m) { v %= m; return v < 0 ? v + m : v; }
+static Pt Middle(const Box& b) { return {(b.left + b.right) / 2, (b.top + b.bottom) / 2}; }
+
+const GridMetrics& GridOf(const DesktopSnapshot& d, Pt p) { return GridAt(d.monitors, d.grid, p); }
+const GridMetrics& GridOf(const DesktopSnapshot& d, const Box& area) { return GridOf(d, Middle(area)); }
 
 int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coordinates) {
     // Distances between neighbouring rows or columns: whole cells, except the one step from one
@@ -27,11 +30,13 @@ int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coord
 }
 
 void AlignMovedZones(const DesktopSnapshot& d, const std::vector<Zone>& shown, const ScreenInfo& screen, ZoneEditor& edited) {
-    const GridMetrics& g = d.grid;
-    if (!g.snap || g.cellW <= 0 || g.cellH <= 0) return;
     auto nearest = [](int v, int cell) { v = Mod(v, cell); return v > cell / 2 ? v - cell : v; };
     for (EditedZone& e : edited.Zones()) {
         if (e.original < 0 || e.original >= static_cast<int>(shown.size()) || e.moved == Pt{} || e.moveStep == Pt{}) continue;
+        const GridMetrics& g = GridOf(d, e.zone.rect);
+        const GridMetrics& old = GridOf(d, shown[e.original].rect);
+        if (!g.snap || g.cellW <= 0 || g.cellH <= 0) continue;
+        if (g.cellW != old.cellW || g.cellH != old.cellH) continue;  // other cell size: its icons are laid out afresh
         const Pt from = SnapPhase(d, screen.workArea(shown[e.original].rect)), to = SnapPhase(d, screen.workArea(e.zone.rect));
         const Pt shift{nearest(to.x - from.x - e.moved.x, g.cellW), nearest(to.y - from.y - e.moved.y, g.cellH)};
         e.zone.rect = e.zone.rect.Offset(shift.x, shift.y);
@@ -40,7 +45,7 @@ void AlignMovedZones(const DesktopSnapshot& d, const std::vector<Zone>& shown, c
 }
 
 Pt SnapPhase(const DesktopSnapshot& d, const Box& area) {
-    const GridMetrics& g = d.grid;
+    const GridMetrics& g = GridOf(d, area);
     if (g.cellW <= 0 || g.cellH <= 0) return {};
     std::map<int, int> xs, ys;
     for (const IconInfo& i : d.icons) {
@@ -65,10 +70,11 @@ int ZoneOfIcon(const GridMetrics& g, Pt pos, const std::vector<Zone>& zones) {
 
 std::vector<Pt> MoveSteps(const DesktopSnapshot& d, const std::vector<Zone>& zones) {
     std::vector<Pt> steps(zones.size());
-    if (!d.grid.snap) return steps;
     for (const IconInfo& i : d.icons) {
-        int z = ZoneOfIcon(d.grid, i.pos, zones);
-        if (z >= 0) steps[z] = {d.grid.cellW, d.grid.cellH};
+        int z = ZoneOfIcon(GridOf(d, i.pos), i.pos, zones);
+        if (z < 0) continue;
+        const GridMetrics& g = GridOf(d, zones[z].rect);
+        if (g.snap) steps[z] = {g.cellW, g.cellH};
     }
     return steps;
 }
@@ -97,7 +103,8 @@ static ActionResult Apply(IconDesktop& desk, DesktopSnapshot d, const std::vecto
         for (const auto& t : targets) {
             auto it = at.find(t.first);
             if (it == at.end()) continue;
-            if (std::abs(it->second.x - t.second.x) > d.grid.cellW / 2 || std::abs(it->second.y - t.second.y) > d.grid.cellH / 2)
+            const GridMetrics& g = GridOf(d, t.second);
+            if (std::abs(it->second.x - t.second.x) > g.cellW / 2 || std::abs(it->second.y - t.second.y) > g.cellH / 2)
                 wrong.push_back(t);
         }
         if (wrong.empty()) return ActionResult::Ok;
@@ -115,13 +122,24 @@ ActionResult SortDesktop(IconDesktop& desk, const std::vector<Zone>& zones, cons
         if (!disableAutoArrange) return ActionResult::AutoArrange;
         if (!desk.SetAutoArrange(false) || !desk.Read(d) || d.autoArrange) return ActionResult::Failed;
     }
-    std::vector<ZoneArea> areas;
-    for (const Zone& z : zones) areas.push_back({screen.contentRect(z.rect), SnapPhase(d, screen.workArea(z.rect))});
-    SortPlan plan = PlanSort(zones, areas, d.icons, d.grid, screen.nameLess);
-    report.placed = plan.placed;
-    report.overflow = plan.overflow;
-    for (const IconMove& m : plan.moves) report.before[d.icons[m.index].id] = d.icons[m.index].pos;
-    return Apply(desk, d, plan.moves);
+    // Where a monitor's cell size is only estimated, the first pass puts icons there to measure, and a
+    // second pass then places everything exactly.
+    ActionResult result = ActionResult::Ok;
+    for (int pass = 0; pass < 2; ++pass) {
+        std::vector<ZoneArea> areas;
+        bool estimated = false;
+        for (const Zone& z : zones) {
+            areas.push_back({screen.contentRect(z.rect), SnapPhase(d, screen.workArea(z.rect))});
+            for (const GridPart& part : d.monitors) estimated |= !part.exact && part.area.Contains(Middle(areas.back().content));
+        }
+        SortPlan plan = PlanSort(zones, areas, d.icons, d.grid, screen.nameLess, d.monitors);
+        report.placed = plan.placed;
+        report.overflow = plan.overflow;
+        for (const IconMove& m : plan.moves) report.before.emplace(d.icons[m.index].id, d.icons[m.index].pos);  // keeps the earliest
+        result = Apply(desk, d, plan.moves);
+        if (!estimated || result == ActionResult::Failed || !desk.Read(d)) break;
+    }
+    return result;
 }
 
 ActionResult RestoreIcons(IconDesktop& desk, const IconPositions& positions, int& restored) {
@@ -138,24 +156,57 @@ ActionResult RestoreIcons(IconDesktop& desk, const IconPositions& positions, int
     return Apply(desk, d, moves);
 }
 
-ActionResult MoveIconsWithZones(IconDesktop& desk, const std::vector<Zone>& shown, const ZoneEditor& edited) {
+ActionResult MoveIconsWithZones(IconDesktop& desk, const std::vector<Zone>& shown, const ZoneEditor& edited, const ScreenInfo* screen) {
     std::vector<Pt> delta(shown.size());
+    std::vector<Box> target(shown.size());
     bool any = false;
     for (const EditedZone& e : edited.Zones())
         if (e.original >= 0 && e.original < static_cast<int>(shown.size()) && e.moved != Pt{}) {
             delta[e.original] = e.moved;
+            target[e.original] = e.zone.rect;
             any = true;
         }
     if (!any) return ActionResult::Ok;
 
     DesktopSnapshot d;
     if (!desk.Read(d)) return ActionResult::Failed;
+    // A zone that went to a monitor with other cells cannot keep its icons' distances: they are laid out again there.
+    std::vector<char> relayout(shown.size(), 0);
+    if (screen)
+        for (size_t z = 0; z < shown.size(); ++z) {
+            if (delta[z] == Pt{}) continue;
+            const GridMetrics& from = GridOf(d, shown[z].rect);
+            const GridMetrics& to = GridOf(d, target[z]);
+            relayout[z] = from.cellW != to.cellW || from.cellH != to.cellH;
+        }
+
     std::vector<IconMove> moves;
+    std::vector<std::vector<int>> again(shown.size());
+    std::vector<Box> blocked;
     for (size_t i = 0; i < d.icons.size(); ++i) {
         // An icon belongs to the topmost zone it is in, even if that one did not move.
-        int z = ZoneOfIcon(d.grid, d.icons[i].pos, shown);
-        if (z >= 0 && delta[z] != Pt{})
-            moves.push_back({static_cast<int>(i), Pt{d.icons[i].pos.x + delta[z].x, d.icons[i].pos.y + delta[z].y}});
+        int z = ZoneOfIcon(GridOf(d, d.icons[i].pos), d.icons[i].pos, shown);
+        if (z < 0 || delta[z] == Pt{}) blocked.push_back(OccupiedArea(GridOf(d, d.icons[i].pos), d.icons[i].pos));
+        else if (relayout[z]) again[z].push_back(static_cast<int>(i));
+        else moves.push_back({static_cast<int>(i), Pt{d.icons[i].pos.x + delta[z].x, d.icons[i].pos.y + delta[z].y}});
+    }
+    for (size_t z = 0; z < shown.size(); ++z) {
+        if (again[z].empty()) continue;
+        const GridMetrics& g = GridOf(d, target[z]);
+        std::vector<Box> cells = FreeCells({screen->contentRect(target[z]), SnapPhase(d, screen->workArea(target[z]))}, g, blocked);
+        std::sort(again[z].begin(), again[z].end(), [&](int a, int b) {  // reading order
+            const Pt& p = d.icons[a].pos; const Pt& q = d.icons[b].pos;
+            return p.y != q.y ? p.y < q.y : p.x < q.x;
+        });
+        for (size_t k = 0; k < again[z].size(); ++k) {
+            const int i = again[z][k];
+            if (k < cells.size()) {
+                moves.push_back({i, Pt{cells[k].left + g.iconOffset.x, cells[k].top + g.iconOffset.y}});
+                blocked.push_back(cells[k]);
+            } else {  // no room left: at least keep it with the zone
+                moves.push_back({i, Pt{d.icons[i].pos.x + delta[z].x, d.icons[i].pos.y + delta[z].y}});
+            }
+        }
     }
     if (moves.empty()) return ActionResult::Ok;
     if (d.autoArrange) return ActionResult::AutoArrange;

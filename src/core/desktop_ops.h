@@ -6,9 +6,12 @@
 
 struct DesktopSnapshot {
     std::vector<IconInfo> icons;
-    GridMetrics           grid;
+    GridMetrics           grid;       // of the primary monitor, and of any place no part covers
+    std::vector<GridPart> monitors;   // per monitor, where they differ
     bool                  autoArrange = false;
 };
+const GridMetrics& GridOf(const DesktopSnapshot& d, Pt p);
+const GridMetrics& GridOf(const DesktopSnapshot& d, const Box& area);  // at its centre
 
 class IconDesktop {
 public:
@@ -57,4 +60,7 @@ ActionResult SortDesktop(IconDesktop& desk, const std::vector<Zone>& shownZones,
                          bool disableAutoArrange, SortReport& report);
 ActionResult RestoreIcons(IconDesktop& desk, const IconPositions& positions, int& restored);
 // Moves icons along with zones dragged in edit mode; `shown` is the list editing started from.
-ActionResult MoveIconsWithZones(IconDesktop& desk, const std::vector<Zone>& shown, const ZoneEditor& edited);
+// screen: needed to rearrange the icons of a zone that moved to a monitor with a different grid, where
+// they cannot simply keep their distances.
+ActionResult MoveIconsWithZones(IconDesktop& desk, const std::vector<Zone>& shown, const ZoneEditor& edited,
+                                const ScreenInfo* screen = nullptr);

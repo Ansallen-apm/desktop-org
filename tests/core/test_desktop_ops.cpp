@@ -403,3 +403,109 @@ TEST(MoveWithZone, AutoArrangeAndFailures) {
     desk.bump[L"in A"] = 5;
     EXPECT_EQ(MoveIconsWithZones(desk, shown, e), ActionResult::Misplaced);
 }
+
+// A second monitor right of the first, laid out with larger cells (as with a higher scaling).
+static GridPart BigCells(bool exact = true) {
+    GridPart p;
+    p.area = {1920, 0, 3840, 1080};
+    p.grid = Grid();
+    p.grid.cellW = 120;
+    p.grid.cellH = 150;
+    p.grid.iconOffset = {24, 2};
+    p.exact = exact;
+    return p;
+}
+static ScreenInfo TwoSizes() {
+    ScreenInfo s = PlainScreen();
+    s.workArea = [](const Box& z) { return z.left + z.Width() / 2 < 1920 ? Box{0, 0, 1920, 1080} : Box{1920, 0, 3840, 1080}; };
+    return s;
+}
+
+TEST(PerMonitorGrid, EachZoneUsesTheCellsOfItsMonitor) {
+    FakeDesktop desk;
+    desk.state.monitors = {BigCells()};
+    for (int i = 0; i < 4; ++i) desk.Add(L"p" + std::to_wstring(i) + L".pdf", {16 + 80 * i, 902});
+    for (int i = 0; i < 4; ++i) desk.Add(L"t" + std::to_wstring(i) + L".txt", {16 + 80 * i, 802});
+    std::vector<Zone> zones{MakeZone({400, 0, 660, 300}, L".pdf", L"near"), MakeZone({1920, 0, 2180, 400}, L".txt", L"far")};
+    SortReport r;
+    EXPECT_EQ(SortDesktop(desk, zones, TwoSizes(), false, r), ActionResult::Ok);
+    EXPECT_EQ(r.placed, 8);
+    EXPECT_EQ(desk.At(L"p0.pdf"), (Pt{416, 2}));
+    EXPECT_EQ(desk.At(L"p1.pdf"), (Pt{496, 2}));
+    EXPECT_EQ(desk.At(L"t0.txt"), (Pt{1944, 2}));     // 120 wide cells, icon 24 in
+    EXPECT_EQ(desk.At(L"t1.txt"), (Pt{2064, 2}));
+    EXPECT_EQ(desk.At(L"t2.txt"), (Pt{1944, 152}));   // only two columns fit; rows are 150 apart
+    // sorting again moves nothing
+    IconPositions before = desk.Positions();
+    SortDesktop(desk, zones, TwoSizes(), false, r);
+    EXPECT_EQ(desk.Positions(), before);
+    EXPECT_TRUE(r.before.empty());
+}
+
+TEST(PerMonitorGrid, AnEstimatedGridIsMeasuredAndSortedAgain) {
+    FakeDesktop exact, estimated;
+    exact.state.monitors = {BigCells(true)};
+    estimated.state.monitors = {BigCells(false)};
+    for (FakeDesktop* d : {&exact, &estimated}) d->Add(L"a.txt", {16, 802});
+    std::vector<Zone> zones{MakeZone({1920, 0, 2180, 400}, L".txt")};
+    SortReport r1, r2;
+    EXPECT_EQ(SortDesktop(exact, zones, TwoSizes(), false, r1), ActionResult::Ok);
+    EXPECT_EQ(SortDesktop(estimated, zones, TwoSizes(), false, r2), ActionResult::Ok);
+    EXPECT_GT(estimated.reads, exact.reads);          // looked again after placing
+    EXPECT_EQ(estimated.At(L"a.txt"), exact.At(L"a.txt"));
+    EXPECT_EQ(r2.before.at(L"C:\\Desktop\\a.txt"), (Pt{16, 802}));  // undo goes back to the very first position
+    // a zone on a monitor whose grid is known needs no second look
+    FakeDesktop other;
+    other.state.monitors = {BigCells(false)};
+    other.Add(L"a.txt", {16, 802});
+    SortReport r3;
+    SortDesktop(other, {MakeZone({400, 0, 660, 300}, L".txt")}, TwoSizes(), false, r3);
+    EXPECT_EQ(other.reads, exact.reads);
+}
+
+TEST(PerMonitorGrid, AZoneMovedToOtherCellsHasItsIconsLaidOutAgain) {
+    FakeDesktop desk;
+    desk.state.monitors = {BigCells()};
+    desk.state.grid.snap = true;
+    desk.Add(L"one", {416, 2});
+    desk.Add(L"two", {496, 2});
+    desk.Add(L"three", {416, 102});
+    desk.Add(L"already there", {2064, 2});            // second cell of the place the zone lands on
+    desk.Add(L"elsewhere", {16, 2});
+    std::vector<Zone> shown{MakeZone({400, 0, 660, 300}, L"", L"A")};
+    ZoneEditor e(shown);
+    e.Move(0, 1520, 0);                               // to 1920..2180 on the other monitor
+    const ScreenInfo screen = TwoSizes();
+    EXPECT_EQ(MoveIconsWithZones(desk, shown, e, &screen), ActionResult::Ok);
+    EXPECT_EQ(desk.At(L"one"), (Pt{1944, 2}));        // reading order, on the 120x150 grid, around what is there
+    EXPECT_EQ(desk.At(L"two"), (Pt{1944, 152}));
+    EXPECT_EQ(desk.At(L"three"), (Pt{2064, 152}));
+    EXPECT_EQ(desk.At(L"already there"), (Pt{2064, 2}));
+    EXPECT_EQ(desk.At(L"elsewhere"), (Pt{16, 2}));
+
+    // without screen information, or between monitors with the same cells, icons keep their distances
+    FakeDesktop plain;
+    plain.Add(L"one", {416, 2});
+    ZoneEditor e2(shown);
+    e2.Move(0, 1520, 0);
+    EXPECT_EQ(MoveIconsWithZones(plain, shown, e2, &screen), ActionResult::Ok);
+    EXPECT_EQ(plain.At(L"one"), (Pt{1936, 2}));
+}
+
+TEST(PerMonitorGrid, MoveStepsAndAlignmentFollowTheMonitor) {
+    DesktopSnapshot d;
+    d.grid = Grid();
+    d.grid.snap = true;
+    d.monitors = {BigCells()};
+    d.monitors[0].grid.snap = true;
+    d.icons = {Icon(L"near", {416, 2}), Icon(L"far", {1944, 2})};
+    std::vector<Zone> shown{MakeZone({400, 0, 660, 300}, L"", L"A"), MakeZone({1920, 0, 2180, 400}, L"", L"B")};
+    std::vector<Pt> steps = MoveSteps(d, shown);
+    EXPECT_EQ(steps[0], (Pt{80, 100}));
+    EXPECT_EQ(steps[1], (Pt{120, 150}));
+    ZoneEditor e(shown);
+    e.Zones()[0].moveStep = steps[0];
+    e.Move(0, 1600, 100);
+    AlignMovedZones(d, shown, TwoSizes(), e);         // other cell size: left to the re-layout
+    EXPECT_EQ(e.Zones()[0].moved, (Pt{1600, 100}));
+}

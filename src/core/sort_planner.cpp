@@ -48,8 +48,14 @@ static int AlignUp(int v, int phase, int step) {
     return m == 0 ? v : v + step - m;
 }
 
-static std::vector<Box> FreeCells(const ZoneArea& za, const GridMetrics& g, const std::vector<Box>& blocked) {
+const GridMetrics& GridAt(const std::vector<GridPart>& parts, const GridMetrics& base, Pt p) {
+    for (const GridPart& part : parts) if (part.area.Contains(p)) return part.grid;
+    return base;
+}
+
+std::vector<Box> FreeCells(const ZoneArea& za, const GridMetrics& g, const std::vector<Box>& blocked) {
     std::vector<Box> cells;
+    if (g.cellW <= 0 || g.cellH <= 0) return cells;
     const Box& area = za.content;
     int x0 = g.snap ? AlignUp(area.left, za.snapPhase.x, g.cellW) : area.left;
     int y0 = g.snap ? AlignUp(area.top,  za.snapPhase.y, g.cellH) : area.top;
@@ -63,12 +69,16 @@ static std::vector<Box> FreeCells(const ZoneArea& za, const GridMetrics& g, cons
 }
 
 SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& areas,
-                  const std::vector<IconInfo>& icons, const GridMetrics& g, const NameLess& nameLess) {
+                  const std::vector<IconInfo>& icons, const GridMetrics& g, const NameLess& nameLess,
+                  const std::vector<GridPart>& parts) {
     SortPlan plan;
     plan.overflow.assign(zones.size(), 0);
     if (g.cellW <= 0 || g.cellH <= 0 || areas.size() != zones.size()) return plan;
 
     const int n = static_cast<int>(icons.size());
+    auto at = [&](Pt p) -> const GridMetrics& { return GridAt(parts, g, p); };
+    std::vector<const GridMetrics*> zoneGrid;
+    for (const ZoneArea& a : areas) zoneGrid.push_back(&at({(a.content.left + a.content.right) / 2, (a.content.top + a.content.bottom) / 2}));
     std::vector<std::wstring> ext(n);
     std::vector<int> rank(n, 2);
     std::vector<std::vector<int>> members(zones.size());
@@ -92,7 +102,7 @@ SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& a
         std::sort(members[z].begin(), members[z].end(), before);
         // Icons already inside keep priority when space runs out.
         std::stable_partition(members[z].begin(), members[z].end(),
-                              [&](int i) { return IconInBox(g, icons[i].pos, zones[z].rect); });
+                              [&](int i) { return IconInBox(at(icons[i].pos), icons[i].pos, zones[z].rect); });
     }
 
     // An icon that does not fit stays put and becomes an obstacle, which can cost further cells.
@@ -103,12 +113,12 @@ SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& a
         placed.clear();
         std::vector<Box> blocked;
         for (int i = 0; i < n; ++i)
-            if (stays[i]) blocked.push_back(OccupiedArea(g, icons[i].pos));
+            if (stays[i]) blocked.push_back(OccupiedArea(at(icons[i].pos), icons[i].pos));
 
         for (size_t z = 0; z < zones.size(); ++z) {
             std::vector<int> want;
             for (int i : members[z]) if (!stays[i]) want.push_back(i);
-            std::vector<Box> cells = FreeCells(areas[z], g, blocked);
+            std::vector<Box> cells = FreeCells(areas[z], *zoneGrid[z], blocked);
             if (want.size() > cells.size()) {
                 for (size_t k = cells.size(); k < want.size(); ++k) stays[want[k]] = 1;
                 want.resize(cells.size());
@@ -116,7 +126,7 @@ SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& a
             }
             std::sort(want.begin(), want.end(), before);
             for (size_t k = 0; k < want.size(); ++k) {
-                placed.push_back({want[k], Pt{cells[k].left + g.iconOffset.x, cells[k].top + g.iconOffset.y}});
+                placed.push_back({want[k], Pt{cells[k].left + zoneGrid[z]->iconOffset.x, cells[k].top + zoneGrid[z]->iconOffset.y}});
                 blocked.push_back(cells[k]);  // zones may overlap each other
             }
         }

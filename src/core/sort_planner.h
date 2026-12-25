@@ -16,6 +16,15 @@ struct GridMetrics {
     bool snap = false;   // desktop "align to grid" is on
 };
 
+// Windows 11 lays desktop icons out per monitor, each with the cell and icon size of its own scaling.
+struct GridPart {
+    Box         area;          // the monitor
+    GridMetrics grid;
+    bool        exact = true;  // false while the cell size is only an estimate (no icons there to measure)
+};
+// The grid in force at a point: that of the part containing it, else the base grid.
+const GridMetrics& GridAt(const std::vector<GridPart>& parts, const GridMetrics& base, Pt p);
+
 struct ZoneArea {
     Box content;    // where icons may go (title excluded)
     Pt  snapPhase;  // grid origin modulo cell size on the zone's monitor, used when snap is on
@@ -42,4 +51,6 @@ bool IconInBox(const GridMetrics& g, Pt iconPos, const Box& box);
 // areas[i] belongs to zones[i].
 SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& areas,
                   const std::vector<IconInfo>& icons, const GridMetrics& grid,
-                  const NameLess& nameLess = NaturalLess);
+                  const NameLess& nameLess = NaturalLess, const std::vector<GridPart>& parts = {});
+// Cells of the area that no blocked box touches, row by row.
+std::vector<Box> FreeCells(const ZoneArea& area, const GridMetrics& grid, const std::vector<Box>& blocked);

@@ -188,7 +188,8 @@ void App::Edit() {
         if (!m_store.Save(m_zones)) Warn(Format(S::SaveFailed, {m_store.Path()}));
         DesktopView& mover = m_desktop;
         mover.Connect();
-        Notify(MoveSummary(MoveIconsWithZones(mover, shown, editor)));
+        const ScreenInfo screen = MakeScreenInfo();
+        Notify(MoveSummary(MoveIconsWithZones(mover, shown, editor, &screen)));
     }
     if (IsWindow(m_hwnd)) RefreshBackdrop();
 }

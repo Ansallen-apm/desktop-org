@@ -206,9 +206,9 @@ static void CheckSorted(const std::vector<Zone>& zones, const char* what, int at
     for (size_t a = 0; a < d.icons.size(); ++a) {
         const IconInfo& icon = d.icons[a];
         int t = icon.name.rfind(L"dorg ", 0) == 0 ? FindTargetZone(zones, icon.kind, icon.name) : -1;
-        if (t >= 0 && ContentRect(zones[t].rect).Contains(OccupiedArea(d.grid, icon.pos))) ++inside;
+        if (t >= 0 && ContentRect(zones[t].rect).Contains(OccupiedArea(GridOf(d, icon.pos), icon.pos))) ++inside;
         for (size_t b = a + 1; b < d.icons.size(); ++b)
-            if (OccupiedArea(d.grid, icon.pos).Intersects(OccupiedArea(d.grid, d.icons[b].pos))) {
+            if (OccupiedArea(GridOf(d, icon.pos), icon.pos).Intersects(OccupiedArea(GridOf(d, d.icons[b].pos), d.icons[b].pos))) {
                 ++overlaps;
                 std::printf("      overlap: %ls %d,%d and %ls %d,%d\n", icon.name.c_str(), icon.pos.x, icon.pos.y,
                             d.icons[b].name.c_str(), d.icons[b].pos.x, d.icons[b].pos.y);
@@ -224,6 +224,9 @@ static void CheckSorted(const std::vector<Zone>& zones, const char* what, int at
     }
     std::printf("      cell %dx%d offset %d snap %d: %d inside, %d overlaps, %d moved by a second sort\n", d.grid.cellW, d.grid.cellH,
                 d.grid.iconOffset.x, d.grid.snap, inside, overlaps, moved);
+    for (const GridPart& m : d.monitors)
+        std::printf("      monitor at %d,%d: cell %dx%d offset %d, %s\n", m.area.left, m.area.top, m.grid.cellW, m.grid.cellH,
+                    m.grid.iconOffset.x, m.exact ? "measured" : "estimated");
     Check(inside >= atLeast && overlaps == 0 && moved == 0, what);
 }
 // A corner of the zone's body with no icon on it, for comparing pixels.
@@ -460,6 +463,33 @@ static void Monitors(const wchar_t* exe) {
             Check(WaitFor([&] { return ShownTitle(zones[1].rect) > 0; }, 20000), "and its zone returns to where it was");
         } else {
             std::printf("SKIP  the second monitor could not be detached\n");
+        }
+
+        // a zone dragged, with its icons, to a monitor with another scaling: the icons are laid out for its grid
+        sw = second.Work();
+        if (GetSystemMetrics(SM_CMONITORS) == 2 && second.SetScaleStep(2) && DpiAt(zones[1].rect) != 96) {
+            WaitFor([&] { return ShownTitle(zones[1].rect) == TitleHeight(DpiAt(zones[1].rect)); }, 20000);
+            sort();
+            if (OpenEdit(app)) {
+                const Box z = zones[1].rect;
+                Drag({z.left + z.Width() / 2, z.top + 12}, {pw.left + pw.Width() / 2 + 300, pw.top + pw.Height() / 2 + 60});
+                Pump(300);
+                SetForegroundWindow(EditWindow());
+                Key(VK_RETURN);
+                WaitFor([] { return !EditWindow(); }, 3000);
+                Pump(3000);
+                LoadedConfig saved = store.Load();
+                bool moved = saved.zones.size() == 2 && pw.Intersects(saved.zones[1].rect) && !second.Work().Intersects(saved.zones[1].rect);
+                Check(moved, "a zone can be dragged to a monitor with another scaling");
+                if (moved) {
+                    WaitFor([] { return ZoneWindows().size() == 2; });
+                    CheckSorted(saved.zones, "its icons are laid out again on that monitor's grid", 10, sort);
+                    Screenshot(L"monitor-mixed-dragged");
+                }
+            } else {
+                Check(false, "edit mode opens with different scaling per monitor");
+            }
+            second.SetScaleStep(0);
         }
         Check(Quit(app), "exit");
     }

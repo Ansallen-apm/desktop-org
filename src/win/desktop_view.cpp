@@ -126,23 +126,46 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     m_known.swap(known);  // forgets icons that are gone
 
     // Positions are in real pixels and the icon size is for 100% scaling. The spacing is in real pixels
-    // too, except that Windows 11 keeps reporting it for the scaling Explorer started with: then the
-    // desktop window still claims that scaling. Icons on the snap grid settle which reading is right.
-    const int shown = DpiAt(PrimaryWorkArea()), claimed = static_cast<int>(GetDpiForWindow(m_list));
-    auto cell = [&](int raw, bool horizontal) {
-        const int scaled = claimed > 0 ? MulDiv(raw, shown, claimed) : raw;
-        if (!out.grid.snap || scaled == raw) return scaled;
-        std::vector<int> at;
-        for (const IconInfo& i : out.icons) at.push_back(horizontal ? i.pos.x : i.pos.y);
-        // Row height does not grow quite in step with the scaling, so look a little around the estimate.
-        std::vector<int> candidates{scaled};
-        for (int k = 1; k <= 8; ++k) { candidates.push_back(scaled - k); candidates.push_back(scaled + k); }
-        candidates.push_back(raw);
-        return FitSpacing(candidates, at);
+    // too, but for one scaling only: that of the primary monitor, or on Windows 11 after a live change the
+    // one Explorer started with, which the desktop window then still claims. Every monitor is laid out
+    // with cells for its own scaling, which do not grow quite in step with it, so icons on the snap grid
+    // settle the real size wherever there are enough of them.
+    const int claimed = static_cast<int>(GetDpiForWindow(m_list));
+    auto measure = [&](const Box& area, int dpi, bool& exact) {
+        GridMetrics g = out.grid;
+        exact = true;
+        for (bool horizontal : {true, false}) {
+            const int raw = horizontal ? spacing.x : spacing.y;
+            const int scaled = claimed > 0 ? MulDiv(raw, dpi, claimed) : raw;
+            int cell = scaled;
+            if (out.grid.snap && scaled != raw) {
+                std::vector<int> at;
+                for (const IconInfo& i : out.icons)
+                    if (area.Contains(i.pos)) at.push_back(horizontal ? i.pos.x : i.pos.y);
+                std::sort(at.begin(), at.end());
+                at.erase(std::unique(at.begin(), at.end()), at.end());
+                exact &= at.size() > 1;
+                std::vector<int> candidates{scaled};
+                for (int k = 1; k <= std::max(8, scaled / 6); ++k) { candidates.push_back(scaled - k); candidates.push_back(scaled + k); }
+                candidates.push_back(raw);
+                cell = FitSpacing(candidates, at);
+            }
+            (horizontal ? g.cellW : g.cellH) = cell;
+        }
+        g.iconOffset = {std::max(0, (g.cellW - MulDiv(size, dpi, 96)) / 2), 2};
+        return g;
     };
-    out.grid.cellW = cell(spacing.x, true);
-    out.grid.cellH = cell(spacing.y, false);
-    out.grid.iconOffset = {std::max(0, (out.grid.cellW - MulDiv(size, shown, 96)) / 2), 2};
+    const int shown = DpiAt(PrimaryWorkArea());
+    bool exact = true;
+    out.grid = measure(Box{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, shown, exact);
+    const std::vector<int> layout = ScreenLayout();  // 9 numbers per monitor: its rectangle, work area and DPI
+    for (size_t k = 0; k + 8 < layout.size(); k += 9) {
+        if (layout[k + 8] == shown) continue;
+        GridPart part;
+        part.area = {layout[k], layout[k + 1], layout[k + 2], layout[k + 3]};
+        part.grid = measure(part.area, layout[k + 8], part.exact);
+        out.monitors.push_back(part);
+    }
     return true;
 }
 
