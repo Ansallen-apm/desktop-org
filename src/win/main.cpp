@@ -282,7 +282,11 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
-    SetChinese(SystemUsesTraditionalChinese());
+    // DESKTOPORG_LANG=zh-TW or en overrides the Windows display language.
+    wchar_t lang[16] = L"";
+    DWORD len = GetEnvironmentVariableW(L"DESKTOPORG_LANG", lang, ARRAYSIZE(lang));
+    SetChinese(len > 0 && len < ARRAYSIZE(lang) ? CompareStringOrdinal(lang, 2, L"zh", 2, TRUE) == CSTR_EQUAL
+                                                 : SystemUsesTraditionalChinese());
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DesktopOrg.SingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(kMainClass, nullptr)) PostMessageW(other, WM_ALREADY, 0, 0);

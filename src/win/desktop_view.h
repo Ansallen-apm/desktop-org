@@ -16,6 +16,7 @@ public:
     bool SetAutoArrange(bool on) override;
     bool Position(const std::vector<IconMove>& moves) override;
     HWND ListWindow() const { return m_list; }
+    IFolderView2* View() const { return m_view.p; }
 
 private:
     ComPtr<IFolderView2> m_view;

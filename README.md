@@ -34,6 +34,8 @@ DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設
 
 區塊放不下的圖示會留在原位，並顯示數量。設定檔位於 `%APPDATA%\DesktopOrg\config.ini`。
 
+介面語言跟隨 Windows 的顯示語言（繁體中文或英文）。若要指定，可設定環境變數 `DESKTOPORG_LANG` 為 `zh-TW` 或 `en`。
+
 ## English
 
 DesktopOrg shows translucent zones behind your Windows desktop icons and arranges the icons into them by your rules. It only moves icons on the desktop; files are never moved, renamed or deleted.
@@ -65,6 +67,8 @@ In edit mode:
 - `Enter` applies and saves, `Esc` discards everything.
 
 Icons that do not fit stay where they are and are counted in the result. Settings are stored in `%APPDATA%\DesktopOrg\config.ini`.
+
+The interface follows the Windows display language (Traditional Chinese or English). To choose, set the environment variable `DESKTOPORG_LANG` to `zh-TW` or `en`.
 
 ## 編譯 / Build
 

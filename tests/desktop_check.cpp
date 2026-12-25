@@ -12,6 +12,7 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 
 static int g_failed = 0;
@@ -145,6 +146,88 @@ static bool OpenEdit(HWND app) {
     bool ok = WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); });
     Pump(500);
     return ok;
+}
+
+static void Chord(WORD vk) {  // Ctrl+Shift+key
+    const WORD keys[] = {VK_CONTROL, VK_SHIFT, vk};
+    INPUT in[6]{};
+    for (int k = 0; k < 6; ++k) {
+        in[k].type = INPUT_KEYBOARD;
+        in[k].ki.wVk = keys[k < 3 ? k : 5 - k];
+        if (k >= 3) in[k].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    SendInput(6, in, sizeof(INPUT));
+    Pump(300);
+}
+static void Click(Pt p, bool right = false, int times = 1) {
+    Mouse(0, p.x, p.y);
+    for (int k = 0; k < times; ++k) {
+        Mouse(right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN, p.x, p.y);
+        Mouse(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP, p.x, p.y);
+    }
+}
+static HWND VisibleWindow(const wchar_t* cls, const wchar_t* title) {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, cls, title)) != nullptr;) if (IsWindowVisible(h)) return h;
+    return nullptr;
+}
+static HWND WaitBox() {  // a DesktopOrg message box
+    HWND h = nullptr;
+    WaitFor([&] { return (h = VisibleWindow(L"#32770", L"DesktopOrg")) != nullptr; }, 8000);
+    Pump(300);
+    return h;
+}
+static HWND WaitMenu() {
+    HWND h = nullptr;
+    WaitFor([&] { return (h = VisibleWindow(L"#32768", nullptr)) != nullptr; }, 5000);
+    Pump(300);
+    return h;
+}
+static bool Answer(HWND box, int id) {
+    if (!box) return false;
+    PostMessageW(box, WM_COMMAND, id, 0);
+    return WaitFor([&] { return !IsWindow(box); }, 5000);
+}
+static Pt Center(const Box& b) { return {(b.left + b.right) / 2, (b.top + b.bottom) / 2}; }
+
+// After a sort: icons that made it into their zone lie fully inside its content area, and overlap nothing.
+static void CheckSorted(const std::vector<Zone>& zones, const char* what, int atLeast) {
+    DesktopSnapshot d;
+    Read(d);
+    int inside = 0, broken = 0;
+    std::vector<char> placed(d.icons.size(), 0);
+    for (size_t i = 0; i < d.icons.size(); ++i) {
+        const IconInfo& icon = d.icons[i];
+        int t = icon.name.rfind(L"dorg ", 0) == 0 ? FindTargetZone(zones, icon.kind, icon.name) : -1;
+        if (t < 0 || !IconInBox(d.grid, icon.pos, zones[t].rect)) continue;
+        placed[i] = 1;
+        ++inside;
+        if (!ContentRect(zones[t].rect).Contains(OccupiedArea(d.grid, icon.pos))) ++broken;
+    }
+    for (size_t a = 0; a < d.icons.size(); ++a)
+        for (size_t b = 0; b < d.icons.size(); ++b)
+            if (a != b && placed[a] && OccupiedArea(d.grid, d.icons[a].pos).Intersects(OccupiedArea(d.grid, d.icons[b].pos))) ++broken;
+    std::printf("      cell %dx%d snap %d: %d inside, %d wrong\n", d.grid.cellW, d.grid.cellH, d.grid.snap, inside, broken);
+    Check(inside >= atLeast && broken == 0, what);
+}
+// A corner of the zone's body with no icon on it, for comparing pixels.
+static Box FreeSpot(const Box& z) {
+    DesktopSnapshot d;
+    Read(d);
+    const Box c = ContentRect(z);
+    const Box spots[] = {{c.left + 8, c.bottom - 24, c.left + 24, c.bottom - 8}, {c.right - 24, c.bottom - 24, c.right - 8, c.bottom - 8},
+                         {c.left + 8, c.top + 8, c.left + 24, c.top + 24}, {c.right - 24, c.top + 8, c.right - 8, c.top + 24}};
+    for (const Box& s : spots) {
+        bool free = true;
+        for (const IconInfo& i : d.icons) free &= !IconCell(d.grid, i.pos).Intersects(s);
+        if (free) return s;
+    }
+    return spots[0];
+}
+static void WriteFileRaw(const std::wstring& path, const char* text) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD n = 0;
+    WriteFile(f, text, DWORD(strlen(text)), &n, nullptr);
+    CloseHandle(f);
 }
 
 static void CheckZonesShown(size_t count, const char* what) {
@@ -380,12 +463,197 @@ int Run(int argc, wchar_t** argv) {
     for (auto& i : d.icons) if (i.name == L"dorg note.txt") note = saved.zones[4].rect.Contains(OccupiedArea(d.grid, i.pos));
     Check(note, "sorting works after the restart, using the new rule");
 
+    // ── hotkeys and the tray icon's messages ──
+    Chord('D');
+    Check(WaitFor([] { return ZoneWindows().empty(); }, 5000), "Ctrl+Shift+D hides the zones");
+    Chord('D');
+    Check(WaitFor([] { return ZoneWindows().size() == 5; }, 5000), "and shows them again");
+    Chord('E');
+    Check(WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); }, 5000), "Ctrl+Shift+E opens edit mode");
+    Pump(500);
+    SetForegroundWindow(EditWindow());
+    Key(VK_ESCAPE);
+    Check(WaitFor([] { return !EditWindow(); }, 3000), "and Esc closes it");
+    WaitFor([] { return ZoneWindows().size() == 5; }, 5000);
+    const UINT kTrayMessage = WM_APP + 1;
+    PostMessageW(app, kTrayMessage, 0, WM_LBUTTONDBLCLK);
+    Check(WaitFor([] { return ZoneWindows().empty(); }, 5000), "double-clicking the tray icon hides the zones");
+    PostMessageW(app, kTrayMessage, 0, WM_LBUTTONDBLCLK);
+    Check(WaitFor([] { return ZoneWindows().size() == 5; }, 5000), "and shows them again");
+    Mouse(0, w.left + w.Width() / 3, w.top + w.Height() / 2);
+    PostMessageW(app, kTrayMessage, 0, WM_RBUTTONUP);
+    HWND trayMenu = WaitMenu();
+    Check(trayMenu != nullptr, "right-clicking the tray icon opens the menu");
+    Screenshot(L"8-tray-menu");
+    PostMessageW(app, WM_CANCELMODE, 0, 0);
+    Check(WaitFor([] { return !VisibleWindow(L"#32768", nullptr); }, 5000), "and the menu closes");
+
+    // ── other desktop view settings ──
+    {
+        const std::vector<Zone> now = BringOnScreen(store.Load().zones);
+        DesktopView v;
+        Check(v.Connect() && v.View(), "desktop view available");
+        if (v.View()) {
+            const struct { int size; const char* what; } sizes[] = {{32, "small icons sort correctly"}, {96, "large icons sort correctly"},
+                                                                    {48, "medium icons sort correctly"}};
+            for (const auto& s : sizes) {
+                v.View()->SetViewModeAndIconSize(FVM_ICON, s.size);
+                Pump(2500);
+                sort();
+                CheckSorted(now, s.what, 3);
+            }
+            Screenshot(L"9-medium-again");
+            v.View()->SetCurrentFolderFlags(FWF_SNAPTOGRID, 0);
+            Pump(1500);
+            sort();
+            CheckSorted(now, "sorting works with align-to-grid off", 6);
+            Read(d);
+            Check(!d.grid.snap, "align-to-grid is really off");
+            Pt first{-1, -1};
+            for (auto& i : d.icons) if (i.name == L"dorg A.PDF") first = i.pos;
+            Box cell = IconCell(d.grid, first), content = ContentRect(now[0].rect);
+            Check(Near({cell.left, cell.top}, {content.left, content.top}), "icons then start at the zone's corner");
+            v.View()->SetCurrentFolderFlags(FWF_SNAPTOGRID, FWF_SNAPTOGRID);
+            Pump(1500);
+            sort();
+            CheckSorted(now, "and with align-to-grid back on", 6);
+        }
+    }
+
     PostMessageW(app, WM_COMMAND, CmdExit, 0);
     Check(WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); }), "exit removes everything");
+    // ── second run in Traditional Chinese: damaged settings, rule conflicts, failed save, no zones ──
+    SetEnvironmentVariableW(L"DESKTOPORG_LANG", L"zh-TW");
+    auto start = [&]() -> HWND {
+        ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
+        HWND h = nullptr;
+        WaitFor([&] { return (h = FindWindowW(kMainClass, nullptr)) != nullptr; });
+        return h;
+    };
+    auto quit = [&](HWND h) {
+        PostMessageW(h, WM_COMMAND, CmdExit, 0);
+        return WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); });
+    };
+    {
+        DeleteFileW((store.Path() + L".corrupt.bak").c_str());
+        WriteFileRaw(store.Path(), "this is not a settings file");
+        ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
+        HWND box = WaitBox();
+        Check(box != nullptr, "damaged settings are reported");
+        Screenshot(L"zh-1-damaged-settings");
+        Answer(box, IDOK);
+        HWND app2 = nullptr;
+        WaitFor([&] { return (app2 = FindWindowW(kMainClass, nullptr)) != nullptr; });
+        Check(WaitFor([] { return ZoneWindows().size() == 2; }), "and the default zones are shown instead");
+        Check(GetFileAttributesW((store.Path() + L".corrupt.bak").c_str()) != INVALID_FILE_ATTRIBUTES, "the damaged file is kept as a backup");
+        Pump(1000);
+        Screenshot(L"zh-2-default-zones");
+        const std::vector<Zone> def = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
+
+        Mouse(0, w.left + w.Width() / 3, w.top + w.Height() / 2);
+        PostMessageW(app2, WM_APP + 1, 0, WM_RBUTTONUP);
+        Check(WaitMenu() != nullptr, "tray menu opens");
+        Screenshot(L"zh-3-tray-menu");
+        PostMessageW(app2, WM_CANCELMODE, 0, 0);
+        WaitFor([] { return !VisibleWindow(L"#32768", nullptr); }, 5000);
+
+        // rules: invalid input, then taking a rule from the other zone
+        Check(OpenEdit(app2), "edit mode opens");
+        Screenshot(L"zh-4-edit");
+        Click(Center(def[1].rect), false, 2);
+        HWND rules = WaitDialog(IDC_FOLDER);
+        Check(rules != nullptr, "double-clicking a zone opens its rules");
+        if (rules) {
+            Screenshot(L"zh-5-rules");
+            SetText(rules, L".jpg, .pdf, a/b");
+            PostMessageW(rules, WM_COMMAND, IDOK, 0);
+            box = WaitBox();
+            Check(box != nullptr, "an invalid extension is reported");
+            Screenshot(L"zh-6-invalid-rule");
+            Answer(box, IDOK);
+            Check(IsWindow(rules) != FALSE, "and the rules dialog stays open");
+            SetText(rules, L".jpg, .pdf");
+            PostMessageW(rules, WM_COMMAND, IDOK, 0);
+            box = WaitBox();
+            Check(box != nullptr, "taking a rule from another zone asks first");
+            Screenshot(L"zh-7-rule-conflict");
+            Answer(box, IDYES);
+            WaitFor([&] { return !IsWindow(rules); }, 3000);
+        }
+        Pump(300);
+        Click(Center(def[0].rect), true);
+        HWND menu = WaitMenu();
+        Check(menu != nullptr, "right-clicking a zone opens its menu");
+        Screenshot(L"zh-8-zone-menu");
+        PostMessageW(EditWindow(), WM_CANCELMODE, 0, 0);
+        WaitFor([] { return !VisibleWindow(L"#32768", nullptr); }, 5000);
+        SetForegroundWindow(EditWindow());
+        Key(VK_RETURN);
+        Check(WaitFor([] { return !EditWindow(); }, 3000), "Enter applies");
+        Pump(1500);
+        LoadedConfig c = store.Load();
+        auto has = [](const Zone& z, const wchar_t* r) { return std::find(z.rules.begin(), z.rules.end(), r) != z.rules.end(); };
+        Check(c.zones.size() == 2 && !has(c.zones[0], L".pdf") && has(c.zones[1], L".pdf") && has(c.zones[1], L".jpg") && has(c.zones[0], L".docx"),
+              "the rule moved to the other zone and was saved");
+
+        // a save that fails
+        SetFileAttributesW(store.Path().c_str(), FILE_ATTRIBUTE_READONLY);
+        Check(OpenEdit(app2), "edit mode opens");
+        Pt n1{w.left + 3 * cw, w.top + 3 * ch}, n2{n1.x + 3 * cw, n1.y + 2 * ch};
+        Drag(n1, n2);
+        HWND name = WaitDialog(IDC_PROMPT);
+        Check(name != nullptr, "name dialog");
+        if (name) {
+            Screenshot(L"zh-9-name");
+            SetText(name, L"\x552F\x8B80\x6E2C\x8A66");
+            PostMessageW(name, WM_COMMAND, IDOK, 0);
+            WaitFor([&] { return !IsWindow(name); }, 3000);
+            HWND r2 = WaitDialog(IDC_FOLDER);
+            if (r2) { PostMessageW(r2, WM_COMMAND, IDCANCEL, 0); WaitFor([&] { return !IsWindow(r2); }, 3000); }
+        }
+        Pump(300);
+        SetForegroundWindow(EditWindow());
+        Key(VK_RETURN);
+        box = WaitBox();
+        Check(box != nullptr, "a failed save is reported");
+        Screenshot(L"zh-10-save-failed");
+        Answer(box, IDOK);
+        Check(WaitFor([] { return ZoneWindows().size() == 3; }), "the change still applies until the program closes");
+        SetFileAttributesW(store.Path().c_str(), FILE_ATTRIBUTE_NORMAL);
+        Check(store.Load().zones.size() == 2, "and the settings file was left intact");
+        Pump(500);
+        Screenshot(L"zh-11-three-zones");
+
+        // deleting every zone
+        Check(OpenEdit(app2), "edit mode opens");
+        for (const Box& z : {def[0].rect, def[1].rect, ZoneEditor::DragCreate(n1, n2)}) {
+            Click(Center(z), true);
+            menu = WaitMenu();
+            if (!menu) { Check(false, "zone menu opens"); continue; }
+            RECT mr;
+            GetWindowRect(menu, &mr);
+            Click({(mr.left + mr.right) / 2, mr.bottom - 14});  // last item: delete
+            WaitFor([] { return !VisibleWindow(L"#32768", nullptr); }, 5000);
+            Pump(300);
+        }
+        Screenshot(L"zh-12-all-deleted");
+        SetForegroundWindow(EditWindow());
+        Key(VK_RETURN);
+        Check(WaitFor([] { return !EditWindow(); }, 3000), "Enter applies");
+        Pump(1500);
+        c = store.Load();
+        Check(c.status == LoadedConfig::Loaded && c.zones.empty() && ZoneWindows().empty(), "all zones can be deleted");
+        Check(quit(app2), "exit");
+        app2 = start();
+        Pump(2500);
+        Check(app2 && ZoneWindows().empty() && store.Load().zones.empty(), "and they stay deleted after a restart");
+        if (app2) Check(quit(app2), "exit");
+    }
+
     // ── fallback placement, used when a future Windows changes the desktop layout ──
     {
         const Zone z = zones[1];
-        Box spot{z.rect.left + 8, z.rect.bottom - 24, z.rect.left + 24, z.rect.bottom - 8};
+        Box spot = FreeSpot(z.rect);
         auto off = Pixels(spot);
         Backdrop b;
         Check(b.Show({z}, false) && b.UsesFallback() && b.IsAlive(), "fallback placement can be created");
