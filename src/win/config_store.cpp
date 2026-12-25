@@ -36,33 +36,61 @@ static std::wstring Decode(const std::string& s) {
     return w;
 }
 
+// Copies the file next to itself without replacing an earlier backup. Returns the copy's path, or nothing.
+static std::wstring BackUp(const std::wstring& path, const wchar_t* suffix) {
+    for (int n = 1; n <= 20; ++n) {
+        std::wstring to = path + suffix + (n > 1 ? L"." + std::to_wstring(n) : L"");
+        if (CopyFileW(path.c_str(), to.c_str(), TRUE)) return to;
+        if (GetLastError() != ERROR_FILE_EXISTS) break;
+    }
+    return L"";
+}
+
 LoadedConfig ConfigStore::Load() const {
     LoadedConfig r;
+    m_keepFile = false;
     DWORD attr = GetFileAttributesW(m_path.c_str());
-    if (attr == INVALID_FILE_ATTRIBUTES) return r;
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return r;
+    }
 
+    // Sync and antivirus tools hold files open for a moment.
     std::string raw;
-    ConfigStatus st = ReadAll(m_path, raw) ? ParseConfig(Decode(raw), r.zones) : ConfigStatus::Invalid;
+    bool read = false;
+    for (int attempt = 0; attempt < 10 && !(read = ReadAll(m_path, raw)); ++attempt) Sleep(100);
+    if (!read) {
+        m_keepFile = true;
+        r.status = LoadedConfig::Unreadable;
+        r.backup = m_path;
+        return r;
+    }
+    ConfigStatus st = ParseConfig(Decode(raw), r.zones);
     if (st == ConfigStatus::Ok) { r.status = LoadedConfig::Loaded; return r; }
     if (st == ConfigStatus::Legacy) {
         r.status = LoadedConfig::Upgraded;
-        r.backup = m_path + L".v1.bak";
         r.rulesLost = LostAllRules(r.zones);
         Box v = VirtualScreen();
         ConvertLegacyCoordinates(r.zones, {v.left, v.top}, static_cast<int>(GetDpiForSystem()));
         // Without a backup the old file stays as it is and is converted again next time.
-        if (CopyFileW(m_path.c_str(), r.backup.c_str(), FALSE)) Save(r.zones);
+        r.backup = BackUp(m_path, L".v1.bak");
+        if (!r.backup.empty()) Save(r.zones);
         else r.backup = m_path;
         return r;
     }
-    r.status = LoadedConfig::Corrupt;
     r.zones.clear();
-    r.backup = m_path + L".corrupt.bak";
-    if (!CopyFileW(m_path.c_str(), r.backup.c_str(), FALSE)) r.backup = m_path;
+    r.backup = BackUp(m_path, L".corrupt.bak");
+    r.status = LoadedConfig::Corrupt;
+    if (r.backup.empty()) {  // never replace the only copy
+        m_keepFile = true;
+        r.status = LoadedConfig::Unreadable;
+        r.backup = m_path;
+    }
     return r;
 }
 
 bool ConfigStore::Save(const std::vector<Zone>& zones) const {
+    if (m_keepFile) return false;
     size_t slash = m_path.find_last_of(L'\\');
     if (slash != std::wstring::npos) CreateDirectoryW(m_path.substr(0, slash).c_str(), nullptr);
 

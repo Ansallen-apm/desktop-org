@@ -11,6 +11,7 @@
 #include "screen.h"
 #include <shellapi.h>
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -184,30 +185,44 @@ static HWND WaitMenu() {
 }
 static bool Answer(HWND box, int id) {
     if (!box) return false;
-    PostMessageW(box, WM_COMMAND, id, 0);
+    // A message box with OK alone gives that button the id IDCANCEL, so press whichever button is there.
+    HWND button = GetDlgItem(box, id);
+    if (!button && id == IDOK) button = GetDlgItem(box, IDCANCEL);
+    if (!button) return false;
+    PostMessageW(box, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(button), BN_CLICKED), reinterpret_cast<LPARAM>(button));
     return WaitFor([&] { return !IsWindow(box); }, 5000);
 }
 static Pt Center(const Box& b) { return {(b.left + b.right) / 2, (b.top + b.bottom) / 2}; }
 
-// After a sort: icons that made it into their zone lie fully inside its content area, and overlap nothing.
-static void CheckSorted(const std::vector<Zone>& zones, const char* what, int atLeast) {
+// After a sort: enough icons lie fully inside their zone's content area, none overlap, and sorting again moves nothing.
+// Icons that did not fit stay where they were, which may be anywhere.
+template <class F>
+static void CheckSorted(const std::vector<Zone>& zones, const char* what, int atLeast, F sortAgain) {
     DesktopSnapshot d;
     Read(d);
-    int inside = 0, broken = 0;
-    std::vector<char> placed(d.icons.size(), 0);
-    for (size_t i = 0; i < d.icons.size(); ++i) {
-        const IconInfo& icon = d.icons[i];
+    int inside = 0, overlaps = 0;
+    for (size_t a = 0; a < d.icons.size(); ++a) {
+        const IconInfo& icon = d.icons[a];
         int t = icon.name.rfind(L"dorg ", 0) == 0 ? FindTargetZone(zones, icon.kind, icon.name) : -1;
-        if (t < 0 || !IconInBox(d.grid, icon.pos, zones[t].rect)) continue;
-        placed[i] = 1;
-        ++inside;
-        if (!ContentRect(zones[t].rect).Contains(OccupiedArea(d.grid, icon.pos))) ++broken;
+        if (t >= 0 && ContentRect(zones[t].rect).Contains(OccupiedArea(d.grid, icon.pos))) ++inside;
+        for (size_t b = a + 1; b < d.icons.size(); ++b)
+            if (OccupiedArea(d.grid, icon.pos).Intersects(OccupiedArea(d.grid, d.icons[b].pos))) {
+                ++overlaps;
+                std::printf("      overlap: %ls %d,%d and %ls %d,%d\n", icon.name.c_str(), icon.pos.x, icon.pos.y,
+                            d.icons[b].name.c_str(), d.icons[b].pos.x, d.icons[b].pos.y);
+            }
     }
-    for (size_t a = 0; a < d.icons.size(); ++a)
-        for (size_t b = 0; b < d.icons.size(); ++b)
-            if (a != b && placed[a] && OccupiedArea(d.grid, d.icons[a].pos).Intersects(OccupiedArea(d.grid, d.icons[b].pos))) ++broken;
-    std::printf("      cell %dx%d snap %d: %d inside, %d wrong\n", d.grid.cellW, d.grid.cellH, d.grid.snap, inside, broken);
-    Check(inside >= atLeast && broken == 0, what);
+    IconPositions before = Positions();
+    sortAgain();
+    Read(d);
+    int moved = 0;
+    for (const IconInfo& i : d.icons) {
+        auto it = before.find(i.id);
+        if (it != before.end() && !Near(it->second, i.pos)) ++moved;
+    }
+    std::printf("      cell %dx%d offset %d snap %d: %d inside, %d overlaps, %d moved by a second sort\n", d.grid.cellW, d.grid.cellH,
+                d.grid.iconOffset.x, d.grid.snap, inside, overlaps, moved);
+    Check(inside >= atLeast && overlaps == 0 && moved == 0, what);
 }
 // A corner of the zone's body with no icon on it, for comparing pixels.
 static Box FreeSpot(const Box& z) {
@@ -255,6 +270,7 @@ int Run(int argc, wchar_t** argv) {
         return 2;
     }
     g_out = argv[2];
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     PWSTR p = nullptr;
@@ -500,13 +516,13 @@ int Run(int argc, wchar_t** argv) {
                 v.View()->SetViewModeAndIconSize(FVM_ICON, s.size);
                 Pump(2500);
                 sort();
-                CheckSorted(now, s.what, 3);
+                CheckSorted(now, s.what, 3, sort);
             }
             Screenshot(L"9-medium-again");
             v.View()->SetCurrentFolderFlags(FWF_SNAPTOGRID, 0);
             Pump(1500);
             sort();
-            CheckSorted(now, "sorting works with align-to-grid off", 6);
+            CheckSorted(now, "sorting works with align-to-grid off", 6, sort);
             Read(d);
             Check(!d.grid.snap, "align-to-grid is really off");
             Pt first{-1, -1};
@@ -516,7 +532,7 @@ int Run(int argc, wchar_t** argv) {
             v.View()->SetCurrentFolderFlags(FWF_SNAPTOGRID, FWF_SNAPTOGRID);
             Pump(1500);
             sort();
-            CheckSorted(now, "and with align-to-grid back on", 6);
+            CheckSorted(now, "and with align-to-grid back on", 6, sort);
         }
     }
 
@@ -648,6 +664,63 @@ int Run(int argc, wchar_t** argv) {
         Pump(2500);
         Check(app2 && ZoneWindows().empty() && store.Load().zones.empty(), "and they stay deleted after a restart");
         if (app2) Check(quit(app2), "exit");
+    }
+
+    // ── display scaling: the same checks at 125% and 150% ──
+    {
+        const UINT kGetScale = 0x009E, kSetScale = 0x009F;  // SPI_GETLOGICALDPIOVERRIDE, SPI_SETLOGICALDPIOVERRIDE
+        SetEnvironmentVariableW(L"DESKTOPORG_LANG", nullptr);
+        int current = 0;
+        SystemParametersInfoW(kGetScale, 0, &current, 0);
+        std::vector<Zone> big{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() / 2 - 20, L"Documents \x6587\x4EF6", RGB(40, 70, 110), L".pdf, .jpg, .txt"),
+                              zone(w.left + 2 * cw, w.top + w.Height() / 2, w.Width() - 3 * cw, w.Height() / 2 - 10, L"Other", RGB(110, 80, 50), L".log, folder, shortcut")};
+        store.Save(big);
+        HWND app3 = launch();
+        WaitFor([] { return ZoneWindows().size() == 2; });
+        auto sort3 = [&] { PostMessageW(app3, WM_COMMAND, CmdSort, 0); Pump(3500); };
+        int step = 0;
+        for (int percent : {125, 150}) {
+            ++step;
+            bool set = SystemParametersInfoW(kSetScale, UINT(-current + step), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+            Pump(8000);
+            int dpi = DpiAt(PrimaryWorkArea());
+            std::printf("      scaling %d%%: set %d, dpi %d\n", percent, int(set), dpi);
+            if (dpi != MulDiv(96, percent, 100)) { std::printf("SKIP  scaling could not be changed on this machine\n"); break; }
+            Check(WaitFor([] { return ZoneWindows().size() == 2; }, 15000), "zones are shown after a scaling change");
+            // The body window starts where the title strip ends.
+            RECT title{0, 0, 0, INT_MAX};
+            for (HWND z : ZoneWindows()) {
+                RECT r;
+                GetWindowRect(z, &r);
+                for (const Zone& g : BringOnScreen(big))
+                    if (r.top > g.rect.top && r.top < g.rect.bottom && r.top - g.rect.top < title.bottom) title.bottom = r.top - g.rect.top;
+            }
+            sort3();
+            Read(d);
+            // Explorer centres an icon in its cell, and the first column starts at the edge of the work area.
+            Box work = PrimaryWorkArea();
+            int minX = INT_MAX, minY = INT_MAX;
+            for (const IconInfo& i : d.icons) { minX = std::min(minX, i.pos.x - work.left); minY = std::min(minY, i.pos.y - work.top); }
+            std::printf("      first icon at %d,%d; assumed offset %d,%d; cell %dx%d; title strip %d high, expected %d\n", minX % d.grid.cellW,
+                        minY % d.grid.cellH, d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.cellW, d.grid.cellH,
+                        int(title.bottom - title.top), TitleHeight(dpi));
+            Check(title.bottom == TitleHeight(dpi), "zone titles follow the scaling");
+            Check(std::abs(minX % d.grid.cellW - d.grid.iconOffset.x) <= 2 && std::abs(minY % d.grid.cellH - d.grid.iconOffset.y) <= 2,
+                  percent == 125 ? "icon cells are located correctly at 125%" : "icon cells are located correctly at 150%");
+            CheckSorted(BringOnScreen(big), percent == 125 ? "sorting is correct at 125%" : "sorting is correct at 150%", 4, sort3);
+            Screenshot(percent == 125 ? L"scale-125" : L"scale-150");
+            if (percent == 150 && OpenEdit(app3)) {
+                Screenshot(L"scale-150-edit");
+                SetForegroundWindow(EditWindow());
+                Key(VK_ESCAPE);
+                WaitFor([] { return !EditWindow(); }, 3000);
+            }
+        }
+        SystemParametersInfoW(kSetScale, UINT(-current), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        Pump(6000);
+        Check(DpiAt(PrimaryWorkArea()) == 96, "scaling restored");
+        if (app3) Check(quit(app3), "exit");
+        Read(d);
     }
 
     // ── fallback placement, used when a future Windows changes the desktop layout ──

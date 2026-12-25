@@ -13,6 +13,21 @@ Box PrimaryWorkArea() {
     return ToBox(r);
 }
 
+std::vector<int> ScreenLayout() {
+    std::vector<int> out;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
+        auto& v = *reinterpret_cast<std::vector<int>*>(p);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(m, &mi)) return TRUE;
+        UINT x = 96, y = 96;
+        GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &x, &y);
+        for (const RECT& r : {mi.rcMonitor, mi.rcWork}) v.insert(v.end(), {int(r.left), int(r.top), int(r.right), int(r.bottom)});
+        v.push_back(int(x));
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
 int DpiAt(const Box& b) {
     RECT r = ToRect(b);
     UINT x = 96, y = 96;

@@ -5,6 +5,8 @@
 
 Box  VirtualScreen();
 Box  PrimaryWorkArea();
+// Position, work area and DPI of every monitor; differs whenever zones need to be redrawn.
+std::vector<int> ScreenLayout();
 // Work area of the monitor showing most of the box (nearest one when it is off screen).
 Box  WorkAreaOf(const Box& r);
 int  DpiAt(const Box& r);

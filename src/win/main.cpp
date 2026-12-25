@@ -45,10 +45,11 @@ private:
     std::vector<Zone> m_zones;  // positions as saved; use BringOnScreen(m_zones) for display
     Backdrop m_backdrop;
     IconPositions m_undo;
-    bool m_visible = true, m_editing = false, m_busy = false, m_fallbackTold = false;
-    int  m_fallbackChecks = 0;
-    Box  m_shownVirtual, m_shownWork;  // screen layout the zones were last drawn for
-    int  m_shownDpi = 0;
+    bool m_visible = true, m_editing = false, m_busy = false, m_fallbackTold = false, m_menuOpen = false;
+    int  m_fallbackChecks = 0, m_afterMenu = 0;
+    std::vector<int> m_shownLayout;  // screen layout the zones were last drawn for
+    std::wstring m_unshown;          // a notification the tray was not ready for
+    DWORD        m_unshownIcon = 0;
 };
 
 int App::Run(HINSTANCE inst) {
@@ -83,9 +84,10 @@ int App::Run(HINSTANCE inst) {
 void App::LoadConfig() {
     LoadedConfig c = m_store.Load();
     m_zones = c.zones;
-    if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt)
+    if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt || c.status == LoadedConfig::Unreadable)
         m_zones = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
     if (c.status == LoadedConfig::Corrupt) Warn(Format(S::ConfigCorrupt, {c.backup}));
+    if (c.status == LoadedConfig::Unreadable) Warn(Format(S::ConfigUnreadable, {c.backup}));
     if (c.status == LoadedConfig::Upgraded) {
         if (c.rulesLost) Warn(T(S::ConfigRulesLost));
         else Notify(Format(S::ConfigUpgraded, {c.backup}));
@@ -114,7 +116,9 @@ void App::Notify(const std::wstring& text, DWORD icon) {
     n.dwInfoFlags = icon;
     lstrcpynW(n.szInfoTitle, L"DesktopOrg", ARRAYSIZE(n.szInfoTitle));
     lstrcpynW(n.szInfo, text.c_str(), ARRAYSIZE(n.szInfo));
-    Shell_NotifyIconW(NIM_MODIFY, &n);
+    // At logon the taskbar may not exist yet; shown once it announces itself.
+    if (Shell_NotifyIconW(NIM_MODIFY, &n)) m_unshown.clear();
+    else { m_unshown = text; m_unshownIcon = icon; }
 }
 
 void App::Notify(const Summary& s) {
@@ -123,22 +127,15 @@ void App::Notify(const Summary& s) {
 }
 
 void App::RefreshBackdrop() {
-    m_shownVirtual = VirtualScreen();
-    m_shownWork = PrimaryWorkArea();
-    m_shownDpi = DpiAt(m_shownWork);
+    m_shownLayout = ScreenLayout();
+    m_fallbackChecks = 0;
     if (!m_visible || m_editing) { m_backdrop.Clear(); return; }
-    bool ok = m_backdrop.Show(BringOnScreen(m_zones));
-    // Not while Explorer is still starting; the watch timer tries again.
-    if (ok && m_backdrop.UsesFallback() && m_backdrop.IsAlive() && !m_fallbackTold) {
-        m_fallbackTold = true;
-        Notify(T(S::BackdropFallback), NIIF_WARNING);
-    }
+    m_backdrop.Show(BringOnScreen(m_zones));
 }
 
 // Settings change messages are frequent; redraw only when the screen layout really differs.
 void App::OnEnvironmentChanged() {
-    Box work = PrimaryWorkArea();
-    if (m_shownDpi == DpiAt(work) && m_shownVirtual == VirtualScreen() && m_shownWork == work && m_backdrop.IsAlive()) return;
+    if (m_shownLayout == ScreenLayout() && m_backdrop.IsAlive()) return;
     RefreshBackdrop();
 }
 
@@ -221,9 +218,13 @@ void App::ShowMenu() {
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(m_hwnd);  // otherwise the menu does not close when clicking elsewhere
+    m_menuOpen = true;
+    m_afterMenu = 0;
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, m_hwnd, nullptr);
+    m_menuOpen = false;
     DestroyMenu(m);
     PostMessageW(m_hwnd, WM_NULL, 0, 0);
+    if (!cmd) cmd = m_afterMenu;
     if (cmd) PostMessageW(m_hwnd, WM_COMMAND, cmd, 0);
 }
 
@@ -240,25 +241,36 @@ LRESULT CALLBACK App::Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == m_taskbarCreated && msg != 0) {  // Explorer restarted
         AddTray();
-        m_shownDpi = 0;  // forces a redraw
+        if (!m_unshown.empty()) Notify(std::wstring(m_unshown), m_unshownIcon);
+        m_shownLayout.clear();  // forces a redraw
         SetTimer(m_hwnd, TimerRefresh, 1000, nullptr);
         return 0;
     }
     switch (msg) {
     case WM_TRAY:
-        if (LOWORD(lp) == WM_RBUTTONUP) ShowMenu();
+        if (LOWORD(lp) == WM_RBUTTONUP && !m_menuOpen) ShowMenu();
         else if (LOWORD(lp) == WM_LBUTTONDBLCLK) Execute(CmdToggle);
         return 0;
     case WM_ALREADY: Notify(T(S::AlreadyRunning)); return 0;
-    case WM_HOTKEY: Execute(wp == HotkeyToggle ? CmdToggle : CmdEdit); return 0;
+    case WM_HOTKEY: {
+        int cmd = wp == HotkeyToggle ? CmdToggle : CmdEdit;
+        // Not inside the menu's own message loop: close the menu and run the command after it.
+        if (m_menuOpen) { m_afterMenu = cmd; EndMenu(); } else Execute(cmd);
+        return 0;
+    }
     case WM_COMMAND: Execute(LOWORD(wp)); return 0;
     case WM_TIMER:
         if (wp == TimerRefresh) { KillTimer(m_hwnd, TimerRefresh); OnEnvironmentChanged(); }
         else if (wp == TimerWatch && m_visible && !m_editing && !m_busy) {
             if (!m_backdrop.IsAlive()) RefreshBackdrop();
-            // Started before Explorer was ready: move behind the icons once that is possible.
-            else if (m_backdrop.UsesFallback() && m_fallbackChecks < 40 && (++m_fallbackChecks, m_backdrop.CanLeaveFallback()))
-                RefreshBackdrop();
+            // Explorer was not ready: move behind the icons once that is possible, and say so only if it lasts.
+            else if (m_backdrop.UsesFallback()) {
+                if (m_backdrop.CanLeaveFallback()) RefreshBackdrop();
+                else if (++m_fallbackChecks == 10 && !m_fallbackTold) {
+                    m_fallbackTold = true;
+                    Notify(T(S::BackdropFallback), NIIF_WARNING);
+                }
+            }
         }
         return 0;
     case WM_DISPLAYCHANGE:

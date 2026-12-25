@@ -143,6 +143,8 @@ LRESULT EditWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: Paint(); return 0;
     case WM_CLOSE: Finish(false); return 0;
+    // A dialog disables this window while it is open; the bar must not stay clickable behind it.
+    case WM_ENABLE: if (m_bar) EnableWindow(m_bar, wp != 0); return 0;
     case WM_DPICHANGED: return 0;  // always covers the virtual screen in physical pixels
 
     case WM_DISPLAYCHANGE: {
@@ -303,9 +305,17 @@ void EditWindow::Paint() {
     HDC screen = BeginPaint(m_hwnd, &ps);
     RECT c;
     GetClientRect(m_hwnd, &c);
+    // Buffer only the part that needs painting: the window spans every monitor.
+    const RECT& part = ps.rcPaint;
     HDC dc = CreateCompatibleDC(screen);
-    HBITMAP bmp = CreateCompatibleBitmap(screen, c.right, c.bottom);
+    HBITMAP bmp = dc ? CreateCompatibleBitmap(screen, part.right - part.left, part.bottom - part.top) : nullptr;
+    if (!bmp) {
+        if (dc) DeleteDC(dc);
+        EndPaint(m_hwnd, &ps);
+        return;
+    }
     HGDIOBJ old = SelectObject(dc, bmp);
+    SetViewportOrgEx(dc, -part.left, -part.top, nullptr);
 
     HBRUSH back = CreateSolidBrush(RGB(24, 24, 28));
     FillRect(dc, &c, back);
@@ -326,7 +336,7 @@ void EditWindow::Paint() {
         SelectObject(dc, oldPen);
         DeleteObject(pen);
     }
-    BitBlt(screen, 0, 0, c.right, c.bottom, dc, 0, 0, SRCCOPY);
+    BitBlt(screen, part.left, part.top, part.right - part.left, part.bottom - part.top, dc, part.left, part.top, SRCCOPY);
     SelectObject(dc, old);
     DeleteObject(bmp);
     DeleteDC(dc);

@@ -83,6 +83,46 @@ TEST_F(StoreTest, CorruptFileIsBackedUp) {
     EXPECT_EQ(ConfigStore(path).Load().status, LoadedConfig::Corrupt);
     EXPECT_NE(GetFileAttributesW((path + L".corrupt.bak").c_str()), INVALID_FILE_ATTRIBUTES);
 }
+TEST_F(StoreTest, EarlierBackupsAreNotReplaced) {
+    WriteRaw("first");
+    ConfigStore store(path);
+    LoadedConfig one = store.Load();
+    WriteRaw("second");
+    LoadedConfig two = store.Load();
+    EXPECT_EQ(one.backup, path + L".corrupt.bak");
+    EXPECT_EQ(two.backup, path + L".corrupt.bak.2");
+    HANDLE f = CreateFileW(one.backup.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    char text[8] = "";
+    DWORD n = 0;
+    ReadFile(f, text, 5, &n, nullptr);
+    CloseHandle(f);
+    EXPECT_STREQ(text, "first");
+}
+TEST_F(StoreTest, LockedFileIsNeverReplaced) {
+    ConfigStore store(path);
+    Zone z;
+    z.name = L"Keep";
+    z.rect = {10, 10, 300, 300};
+    ASSERT_TRUE(store.Save({z}));
+    HANDLE lock = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);  // no sharing
+    ASSERT_NE(lock, INVALID_HANDLE_VALUE);
+    LoadedConfig c = store.Load();
+    CloseHandle(lock);
+    EXPECT_EQ(c.status, LoadedConfig::Unreadable);
+    EXPECT_TRUE(c.zones.empty());
+    EXPECT_FALSE(store.Save({}));  // would otherwise wipe settings that are fine
+    LoadedConfig again = ConfigStore(path).Load();
+    ASSERT_EQ(again.status, LoadedConfig::Loaded);
+    ASSERT_EQ(again.zones.size(), 1u);
+    EXPECT_EQ(again.zones[0].name, L"Keep");
+    EXPECT_TRUE(ConfigStore(path).Save({}));
+}
+TEST(Screen, LayoutListsEveryMonitor) {
+    std::vector<int> a = ScreenLayout();
+    ASSERT_GE(a.size(), 9u);
+    EXPECT_EQ(a.size() % 9, 0u);
+    EXPECT_EQ(a, ScreenLayout());
+}
 TEST_F(StoreTest, SaveFailureIsReported) {
     EXPECT_FALSE(ConfigStore(dir + L"\\no\\such\\dir\\config.ini").Save({}));
 }

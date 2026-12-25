@@ -3,7 +3,7 @@
 #include "win.h"
 
 struct LoadedConfig {
-    enum Status { Missing, Loaded, Upgraded, Corrupt } status = Missing;
+    enum Status { Missing, Loaded, Upgraded, Corrupt, Unreadable } status = Missing;
     std::vector<Zone> zones;
     std::wstring      backup;         // set for Upgraded and Corrupt
     bool              rulesLost = false;
@@ -16,8 +16,10 @@ public:
 
     const std::wstring& Path() const { return m_path; }
     LoadedConfig Load() const;
-    bool Save(const std::vector<Zone>& zones) const;  // replaces the file atomically
+    // Replaces the file atomically. Refused after a load that could neither read nor back up the file.
+    bool Save(const std::vector<Zone>& zones) const;
 
 private:
     std::wstring m_path;
+    mutable bool m_keepFile = false;
 };

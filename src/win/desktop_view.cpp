@@ -64,7 +64,7 @@ static bool Describe(PCUIDLIST_ABSOLUTE pidl, IconInfo& out) {
 bool DesktopView::Read(DesktopSnapshot& out) {
     out = DesktopSnapshot();
     m_pidls.clear();
-    if (!m_view) return false;
+    if (!m_view || !m_list) return false;
 
     POINT spacing{};
     if (FAILED(m_view->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0) return false;
@@ -115,7 +115,7 @@ bool DesktopView::SetAutoArrange(bool on) {
 
 bool DesktopView::Position(const std::vector<IconMove>& moves) {
     if (moves.empty()) return true;
-    if (!m_view) return false;
+    if (!m_view || !m_list) return false;
     POINT origin{};
     ClientToScreen(m_list, &origin);
     std::vector<PCUITEMID_CHILD> ids;
