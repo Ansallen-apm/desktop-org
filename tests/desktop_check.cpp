@@ -1287,19 +1287,6 @@ int Run(int argc, wchar_t** argv) {
                   timeIt("  undo", 1, [&] { RestoreIcons(v, r.before, n); });
                   show("undo", p);
                   Pump(1500);
-                  // experiment: the same sort with the desktop not redrawing meanwhile
-                  HWND list = v.ListWindow();
-                  DWORD_PTR ignored = 0;
-                  SendMessageTimeoutW(list, WM_SETREDRAW, FALSE, 0, SMTO_ABORTIFHUNG, 1000, &ignored);
-                  p = {};
-                  SortReport held;
-                  timeIt("  sort everything, redraw held", 1, [&] { SortDesktop(v, bench, screen, false, held); });
-                  SendMessageTimeoutW(list, WM_SETREDRAW, TRUE, 0, SMTO_ABORTIFHUNG, 1000, &ignored);
-                  RedrawWindow(list, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-                  show("redraw held", p);
-                  Pump(1500);
-                  RestoreIcons(v, held.before, n);
-                  Pump(1500);
                 }
             };
             measure("a small desktop");

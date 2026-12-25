@@ -125,14 +125,14 @@ When reporting a problem, choose "Copy diagnostic info" in the menu and paste it
 | 閒置時 CPU | 30 秒內量不到（0 毫秒） |
 | 閒置時記憶體（working set） | 約 8–9 MB |
 | 讀取桌面 | 每個圖示約 0.1–0.2 毫秒（300 個圖示約 40–60 毫秒） |
-| 歸類，移動少量圖示 | 15 個圖示的桌面約 5–11 毫秒 |
-| 歸類，移動大量圖示 | 每移動一個圖示約 1–4 毫秒（由 Windows 重繪桌面決定） |
+| 歸類，移動少量圖示 | 15 個圖示的桌面約 5–6 毫秒 |
+| 歸類或復原，移動大量圖示 | 每移動一個圖示約 1–3 毫秒（移動 166 個約 0.5 秒） |
 | 進入編輯模式 | 約 0.11 秒 |
 | 編輯模式拖曳區塊 | 每次滑鼠移動約 1 毫秒 CPU |
 
-讀取桌面的時間有九成花在向檔案總管逐一詢問圖示位置，這是 Windows 介面的下限；程式本身的歸類計算在 300 個圖示時不到 1 毫秒。
+時間幾乎都花在檔案總管：讀取時要逐一詢問每個圖示的位置（占讀取時間九成），移動時每個圖示由檔案總管各自處理（實測暫停桌面重繪也不會變快）。這兩項都是 Windows 介面的下限；程式本身的歸類計算在 300 個圖示時不到 1 毫秒。
 
-Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.13 s from launch to zones on screen; no measurable CPU and 8–9 MB while idle; reading the desktop costs 0.1–0.2 ms per icon (nine tenths of it is Explorer answering where each icon is); moving an icon costs 1–4 ms, which is Windows redrawing the desktop; the sorting logic itself takes under 1 ms for 300 icons.
+Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.13 s from launch to zones on screen; no measurable CPU and 8–9 MB while idle; reading the desktop costs 0.1–0.2 ms per icon (nine tenths of it is Explorer answering where each icon is); moving an icon costs 1–3 ms inside Explorer (holding back the desktop's redraw was measured and does not help); the sorting logic itself takes under 1 ms for 300 icons.
 
 ## 編譯 / Build
 
