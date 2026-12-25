@@ -220,7 +220,9 @@ static void CheckSorted(const std::vector<Zone>& zones, const char* what, int at
     int moved = 0;
     for (const IconInfo& i : d.icons) {
         auto it = before.find(i.id);
-        if (it != before.end() && !Near(it->second, i.pos)) ++moved;
+        if (it == before.end() || Near(it->second, i.pos)) continue;
+        ++moved;
+        std::printf("      moved: %ls %d,%d -> %d,%d\n", i.name.c_str(), it->second.x, it->second.y, i.pos.x, i.pos.y);
     }
     std::printf("      cell %dx%d offset %d snap %d: %d inside, %d overlaps, %d moved by a second sort\n", d.grid.cellW, d.grid.cellH,
                 d.grid.iconOffset.x, d.grid.snap, inside, overlaps, moved);
@@ -483,7 +485,22 @@ static void Monitors(const wchar_t* exe) {
                 Check(moved, "a zone can be dragged to a monitor with another scaling");
                 if (moved) {
                     WaitFor([] { return ZoneWindows().size() == 2; });
-                    CheckSorted(saved.zones, "its icons are laid out again on that monitor's grid", 10, sort);
+                    // straight after the move, before any sort: every test icon is inside its zone and nothing overlaps
+                    DesktopSnapshot now;
+                    Read(now);
+                    int inside = 0, overlaps = 0;
+                    for (size_t x = 0; x < now.icons.size(); ++x) {
+                        const IconInfo& icon = now.icons[x];
+                        const int target = icon.name.rfind(L"dorg ", 0) == 0 ? FindTargetZone(saved.zones, icon.kind, icon.name) : -1;
+                        if (target >= 0 && ContentRect(saved.zones[target].rect).Contains(OccupiedArea(GridOf(now, icon.pos), icon.pos))) ++inside;
+                        for (size_t y = x + 1; y < now.icons.size(); ++y)
+                            overlaps += OccupiedArea(GridOf(now, icon.pos), icon.pos).Intersects(OccupiedArea(GridOf(now, now.icons[y].pos), now.icons[y].pos));
+                    }
+                    std::printf("      after the move: %d inside, %d overlaps\n", inside, overlaps);
+                    Check(inside >= 10 && overlaps == 0, "its icons are laid out again on that monitor's grid");
+                    // An icon that did not fit at the larger scaling may come in now, so sort once before checking stability.
+                    sort();
+                    CheckSorted(saved.zones, "and sorting there is correct", 10, sort);
                     Screenshot(L"monitor-mixed-dragged");
                 }
             } else {

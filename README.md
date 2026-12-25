@@ -75,6 +75,20 @@ Icons that do not fit stay where they are and are counted in the result. Setting
 
 The interface follows the Windows display language (Traditional Chinese or English). To choose, set the environment variable `DESKTOPORG_LANG` to `zh-TW` or `en`.
 
+## 效能 / Performance
+
+在 GitHub Actions 的 Windows Server 2022／2025 主機上量測（每次 CI 都會重新量測，數字會隨主機略有變動）：
+
+| 項目 | 數值 |
+|---|---|
+| 啟動到區塊顯示 | 約 0.11–0.14 秒 |
+| 閒置時記憶體（working set） | 約 8–9 MB |
+| 閒置時 CPU | 幾乎為 0（整段約 3 分鐘的測試，含所有操作，共用 0.3–0.5 秒） |
+| 歸類 15 個圖示 | 約 15–20 毫秒 |
+| 歸類 300 個圖示 | 約 60–85 毫秒 |
+
+Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.11–0.14 s from launch to zones on screen, 8–9 MB working set and practically no CPU while idle, 15–20 ms to sort 15 icons and 60–85 ms to sort 300.
+
 ## 編譯 / Build
 
 需要 Windows 10 以上，以及含 C++ 工具的 Visual Studio 2022。Requires Windows 10 or later and Visual Studio 2022 with C++ tools.
