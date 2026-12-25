@@ -1,4 +1,5 @@
 #include "desktop_view.h"
+#include "screen.h"
 #include <exdisp.h>
 #include <shlwapi.h>
 #include <algorithm>
@@ -68,16 +69,9 @@ bool DesktopView::Read(DesktopSnapshot& out) {
 
     POINT spacing{};
     if (FAILED(m_view->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0) return false;
-    out.grid.cellW = spacing.x;
-    out.grid.cellH = spacing.y;
-
     FOLDERVIEWMODE mode{};
     int size = 48;
     if (FAILED(m_view->GetViewModeAndIconSize(&mode, &size)) || size <= 0) size = 48;
-    // The icon size is reported for 100% scaling; spacing and positions are in real pixels.
-    const int dpi = static_cast<int>(GetDpiForWindow(m_list));
-    if (dpi > 0) size = MulDiv(size, dpi, 96);
-    out.grid.iconOffset = {std::max(0, (int(spacing.x) - size) / 2), dpi > 0 ? 2 * dpi / 96 : 2};
 
     DWORD flags = 0;
     if (SUCCEEDED(m_view->GetCurrentFolderFlags(&flags))) {
@@ -106,6 +100,21 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         out.icons.push_back(std::move(info));
         m_pidls.push_back(std::move(pidl));
     }
+
+    // Positions are in real pixels and the icon size is for 100% scaling. The spacing is in real pixels
+    // too, except that Windows 11 keeps reporting it for the scaling Explorer started with: then the
+    // desktop window still claims that scaling. Icons on the snap grid settle which reading is right.
+    const int shown = DpiAt(PrimaryWorkArea()), claimed = static_cast<int>(GetDpiForWindow(m_list));
+    auto cell = [&](int raw, bool horizontal) {
+        const int scaled = claimed > 0 ? MulDiv(raw, shown, claimed) : raw;
+        if (!out.grid.snap || scaled == raw) return scaled;
+        std::vector<int> at;
+        for (const IconInfo& i : out.icons) at.push_back(horizontal ? i.pos.x : i.pos.y);
+        return FitSpacing({scaled, scaled - 1, scaled + 1, scaled - 2, scaled + 2, raw}, at);
+    };
+    out.grid.cellW = cell(spacing.x, true);
+    out.grid.cellH = cell(spacing.y, false);
+    out.grid.iconOffset = {std::max(0, (out.grid.cellW - MulDiv(size, shown, 96)) / 2), 2};
     return true;
 }
 

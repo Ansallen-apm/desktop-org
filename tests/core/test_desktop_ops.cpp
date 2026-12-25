@@ -2,6 +2,25 @@
 
 static std::vector<Zone> PdfZone() { return {MakeZone({400, 0, 560, 200}, L".pdf", L"Docs")}; }
 
+TEST(FitSpacing, PrefersTheFirstCandidateWithoutEvidence) {
+    EXPECT_EQ(FitSpacing({113, 75}, {}), 113);
+    EXPECT_EQ(FitSpacing({113, 75}, {40}), 113);
+    EXPECT_EQ(FitSpacing({113, 75}, {40, 40, 40}), 113);  // one column says nothing
+    EXPECT_EQ(FitSpacing({0, -5, 75}, {1, 2}), 75);
+    EXPECT_EQ(FitSpacing({}, {1, 2}), 0);
+}
+TEST(FitSpacing, IconPositionsSettleIt) {
+    // Explorer lays icons out 113 apart while reporting 75 (150% scaling on Windows 11).
+    EXPECT_EQ(FitSpacing({75, 113}, {20, 133, 246, 359}), 113);
+    EXPECT_EQ(FitSpacing({113, 75}, {20, 133, 246, 359}), 113);
+    // ...and the other way round, with coordinates left of the primary monitor.
+    EXPECT_EQ(FitSpacing({113, 75}, {-130, -55, 20, 170}), 75);
+}
+TEST(FitSpacing, CorrectsARoundingError) {
+    // 107 at 150% is 160.5: the real grid is 160.
+    EXPECT_EQ(FitSpacing({161, 160, 162, 159, 163, 107}, {2, 162, 322, 482, 802}), 160);
+}
+
 TEST(SnapPhase, TakenFromIconsInTheWorkArea) {
     DesktopSnapshot d; d.grid = Grid();
     d.icons = {Icon(L"a", {5 + 16, 7 + 2}), Icon(L"b", {85 + 16, 207 + 2}), Icon(L"odd", {33 + 16, 7 + 2}),

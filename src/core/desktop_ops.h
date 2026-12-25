@@ -39,6 +39,10 @@ struct SortReport {
 // Where the desktop's snap grid starts inside a work area, modulo the cell size. Explorer does not
 // expose it: icons already there show it, otherwise the work area's corner is assumed.
 Pt SnapPhase(const DesktopSnapshot& d, const Box& workArea);
+// Explorer reports the grid spacing in real pixels on some Windows versions and for 100% scaling on
+// others. Icons on the snap grid lie whole cells apart: returns the candidate spacing that fits their
+// coordinates best, the earliest one on a tie. Candidates that are not positive are ignored.
+int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coordinates);
 // Topmost zone containing the icon, or -1.
 int ZoneOfIcon(const GridMetrics& g, Pt iconPos, const std::vector<Zone>& zones);
 // Per zone: the distance it should move in steps of, so that its icons stay on the snap grid.

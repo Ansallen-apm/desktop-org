@@ -4,6 +4,21 @@
 
 static int Mod(int v, int m) { v %= m; return v < 0 ? v + m : v; }
 
+int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coordinates) {
+    int best = 0;
+    long long bestMisfit = 0;
+    for (int cell : candidates) {
+        if (cell <= 0) continue;
+        long long misfit = 0;
+        for (int c : coordinates) {
+            int r = Mod(c - coordinates[0], cell);
+            misfit += std::min(r, cell - r);
+        }
+        if (best == 0 || misfit < bestMisfit) { best = cell; bestMisfit = misfit; }
+    }
+    return best;
+}
+
 Pt SnapPhase(const DesktopSnapshot& d, const Box& area) {
     const GridMetrics& g = d.grid;
     if (g.cellW <= 0 || g.cellH <= 0) return {};

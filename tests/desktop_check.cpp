@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <string>
 #include <cstring>
 #include <functional>
 
@@ -458,17 +459,20 @@ int Run(int argc, wchar_t** argv) {
     CheckZonesShown(5, "and shown again");
 
     // ── Explorer restart ──
-    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(tray, &pid);
-    HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
-    TerminateProcess(proc, 1);
-    WaitForSingleObject(proc, 5000);
-    CloseHandle(proc);
-    Pump(3000);
-    if (!FindWindowW(L"Shell_TrayWnd", nullptr)) ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
-    Check(WaitFor([] { return FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr; }, 30000), "Explorer is back");
-    Pump(5000);
+    auto restartExplorer = [] {
+        HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(tray, &pid);
+        HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+        TerminateProcess(proc, 1);
+        WaitForSingleObject(proc, 5000);
+        CloseHandle(proc);
+        Pump(3000);
+        if (!FindWindowW(L"Shell_TrayWnd", nullptr)) ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
+        Check(WaitFor([] { return FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr; }, 30000), "Explorer is back");
+        Pump(5000);
+    };
+    restartExplorer();
     Check(IsWindow(app) != FALSE, "program survives an Explorer restart");
     CheckZonesShown(5, "zones return after an Explorer restart");
     WaitFor([] { return Positions().size() >= 10; }, 20000);
@@ -516,7 +520,7 @@ int Run(int argc, wchar_t** argv) {
                 v.View()->SetViewModeAndIconSize(FVM_ICON, s.size);
                 Pump(2500);
                 sort();
-                CheckSorted(now, s.what, 3, sort);
+                CheckSorted(now, s.what, 2, sort);
             }
             Screenshot(L"9-medium-again");
             v.View()->SetCurrentFolderFlags(FWF_SNAPTOGRID, 0);
@@ -681,38 +685,49 @@ int Run(int argc, wchar_t** argv) {
         HWND app3 = launch();
         WaitFor([] { return ZoneWindows().size() == 2; });
         auto sort3 = [&] { PostMessageW(app3, WM_COMMAND, CmdSort, 0); Pump(3500); };
-        int step = 0;
-        for (int percent : {125, 150}) {
-            ++step;
-            bool set = SystemParametersInfoW(kSetScale, UINT(-current + step), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
-            Pump(8000);
-            int dpi = DpiAt(PrimaryWorkArea());
-            std::printf("      scaling %d%%: set %d, dpi %d\n", percent, int(set), dpi);
+        // Each scaling twice: changed while Explorer runs, and with an Explorer started at that scaling (as after signing in).
+        for (int round = 0; round < 4; ++round) {
+            const int percent = round < 2 ? 125 : 150;
+            const bool fresh = round % 2 == 1;
+            const std::string tag = std::to_string(percent) + (fresh ? "% after restarting Explorer" : "% changed live");
+            if (!fresh) {
+                bool set = SystemParametersInfoW(kSetScale, UINT(-current + (percent == 125 ? 1 : 2)), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+                Pump(8000);
+                std::printf("      scaling %d%%: set %d, dpi %d\n", percent, int(set), DpiAt(PrimaryWorkArea()));
+            } else {
+                restartExplorer();
+            }
+            const int dpi = DpiAt(PrimaryWorkArea());
             if (dpi != MulDiv(96, percent, 100)) { std::printf("SKIP  scaling could not be changed on this machine\n"); break; }
-            Check(WaitFor([] { return ZoneWindows().size() == 2; }, 15000), "zones are shown after a scaling change");
+            Check(WaitFor([] { return ZoneWindows().size() == 2; }, 20000), ("zones are shown at " + tag).c_str());
             // The body window starts where the title strip ends.
-            RECT title{0, 0, 0, INT_MAX};
+            int title = INT_MAX;
             for (HWND z : ZoneWindows()) {
                 RECT r;
                 GetWindowRect(z, &r);
                 for (const Zone& g : BringOnScreen(big))
-                    if (r.top > g.rect.top && r.top < g.rect.bottom && r.top - g.rect.top < title.bottom) title.bottom = r.top - g.rect.top;
+                    if (r.top > g.rect.top && r.top < g.rect.bottom) title = std::min(title, int(r.top - g.rect.top));
             }
+            Check(title == TitleHeight(dpi), ("zone titles follow the scaling at " + tag).c_str());
             sort3();
             Read(d);
-            // Explorer centres an icon in its cell, and the first column starts at the edge of the work area.
+            // Explorer centres an icon in its cell, the first column starts at the edge of the work area,
+            // and icons on the snap grid are whole cells apart.
             Box work = PrimaryWorkArea();
-            int minX = INT_MAX, minY = INT_MAX;
+            int minX = INT_MAX, minY = INT_MAX, offGrid = 0;
             for (const IconInfo& i : d.icons) { minX = std::min(minX, i.pos.x - work.left); minY = std::min(minY, i.pos.y - work.top); }
-            std::printf("      first icon at %d,%d; assumed offset %d,%d; cell %dx%d; title strip %d high, expected %d\n", minX % d.grid.cellW,
-                        minY % d.grid.cellH, d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.cellW, d.grid.cellH,
-                        int(title.bottom - title.top), TitleHeight(dpi));
-            Check(title.bottom == TitleHeight(dpi), "zone titles follow the scaling");
-            Check(std::abs(minX % d.grid.cellW - d.grid.iconOffset.x) <= 2 && std::abs(minY % d.grid.cellH - d.grid.iconOffset.y) <= 2,
-                  percent == 125 ? "icon cells are located correctly at 125%" : "icon cells are located correctly at 150%");
-            CheckSorted(BringOnScreen(big), percent == 125 ? "sorting is correct at 125%" : "sorting is correct at 150%", 4, sort3);
-            Screenshot(percent == 125 ? L"scale-125" : L"scale-150");
-            if (percent == 150 && OpenEdit(app3)) {
+            for (const IconInfo& i : d.icons) {
+                int rx = (i.pos.x - work.left - minX) % d.grid.cellW, ry = (i.pos.y - work.top - minY) % d.grid.cellH;
+                if (std::min(rx, d.grid.cellW - rx) > 3 || std::min(ry, d.grid.cellH - ry) > 3) ++offGrid;
+            }
+            std::printf("      first icon at %d,%d; assumed offset %d,%d; cell %dx%d; %d of %d icons off the grid; list window dpi %d\n",
+                        minX % d.grid.cellW, minY % d.grid.cellH, d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.cellW, d.grid.cellH,
+                        offGrid, int(d.icons.size()), int(GetDpiForWindow(DesktopView().Connect() ? FindWindowExW(FindWindowExW(FindWindowW(L"Progman", nullptr), nullptr, L"SHELLDLL_DefView", nullptr), nullptr, L"SysListView32", nullptr) : nullptr)));
+            Check(std::abs(minX % d.grid.cellW - d.grid.iconOffset.x) <= 2 && std::abs(minY % d.grid.cellH - d.grid.iconOffset.y) <= 2 && offGrid == 0,
+                  ("icon cells are located correctly at " + tag).c_str());
+            CheckSorted(BringOnScreen(big), ("sorting is correct at " + tag).c_str(), 6, sort3);
+            Screenshot((L"scale-" + std::to_wstring(percent) + (fresh ? L"-fresh" : L"-live")).c_str());
+            if (round == 3 && OpenEdit(app3)) {
                 Screenshot(L"scale-150-edit");
                 SetForegroundWindow(EditWindow());
                 Key(VK_ESCAPE);
