@@ -540,6 +540,7 @@ int Run(int argc, wchar_t** argv) {
     Check(WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); }), "exit removes everything");
     // ── second run in Traditional Chinese: damaged settings, rule conflicts, failed save, no zones ──
     SetEnvironmentVariableW(L"DESKTOPORG_LANG", L"zh-TW");
+    Pump(2000);  // the window is gone a moment before the process, which still counts as "already running"
     auto launch = [&]() -> HWND {
         ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
         HWND h = nullptr;
@@ -548,7 +549,9 @@ int Run(int argc, wchar_t** argv) {
     };
     auto quit = [&](HWND h) {
         PostMessageW(h, WM_COMMAND, CmdExit, 0);
-        return WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); });
+        bool gone = WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); });
+        Pump(2000);
+        return gone;
     };
     {
         DeleteFileW((store.Path() + L".corrupt.bak").c_str());
