@@ -23,40 +23,6 @@ private:
 };
 }
 
-// Calls into Explorer wait for its desktop thread, with no limit of their own. If Explorer hangs, this
-// gives the pending call up after a while so the program stays usable; the operation then reports failure.
-class CallDeadline {
-public:
-    explicit CallDeadline(DWORD ms = 8000) : m_ms(ms), m_caller(GetCurrentThreadId()) {
-        if (FAILED(CoEnableCallCancellation(nullptr))) return;
-        m_enabled = true;
-        m_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (m_done) m_thread = CreateThread(nullptr, 0, Watch, this, 0, nullptr);
-    }
-    ~CallDeadline() {
-        if (m_done) SetEvent(m_done);
-        if (m_thread) { WaitForSingleObject(m_thread, INFINITE); CloseHandle(m_thread); }
-        if (m_done) CloseHandle(m_done);
-        if (m_enabled) CoDisableCallCancellation(nullptr);
-    }
-    CallDeadline(const CallDeadline&) = delete;
-    CallDeadline& operator=(const CallDeadline&) = delete;
-
-private:
-    static DWORD WINAPI Watch(void* p) {
-        auto* self = static_cast<CallDeadline*>(p);
-        if (WaitForSingleObject(self->m_done, self->m_ms) != WAIT_TIMEOUT) return 0;
-        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-        // Every call still to come in this operation is given up too, one after the other.
-        do CoCancelCall(self->m_caller, 0); while (WaitForSingleObject(self->m_done, 200) == WAIT_TIMEOUT);
-        if (com) CoUninitialize();
-        return 0;
-    }
-    DWORD  m_ms, m_caller;
-    bool   m_enabled = false;
-    HANDLE m_done = nullptr, m_thread = nullptr;
-};
-
 // Explorer gone, or the call given up on.
 static bool IsConnectionLost(HRESULT hr) {
     return hr == RPC_E_DISCONNECTED || hr == RPC_E_SERVER_DIED || hr == RPC_E_SERVER_DIED_DNE || hr == RPC_E_CALL_CANCELED ||
@@ -70,7 +36,6 @@ void DesktopView::Disconnect() {
 }
 
 bool DesktopView::Connect() {
-    CallDeadline deadline;
     m_view.Reset();
     m_pidls.clear();
     m_list = nullptr;
@@ -132,7 +97,6 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     out = DesktopSnapshot();
     m_pidls.clear();
     if (!m_view || !m_list) return false;
-    CallDeadline deadline;
     Stopwatch watch(profile);
 
     POINT spacing{};
@@ -255,7 +219,6 @@ bool DesktopView::Read(DesktopSnapshot& out) {
 bool DesktopView::SetAutoArrange(bool on) {
     const DWORD want = on ? DWORD(FWF_AUTOARRANGE) : 0;
     if (!m_view) return false;
-    CallDeadline deadline;
     if (FAILED(m_view->SetCurrentFolderFlags(FWF_AUTOARRANGE, want))) return false;
     DWORD flags = 0;
     return SUCCEEDED(m_view->GetCurrentFolderFlags(&flags)) && (flags & FWF_AUTOARRANGE) == want;
@@ -273,7 +236,6 @@ bool DesktopView::Position(const std::vector<IconMove>& moves) {
         ids.push_back(reinterpret_cast<PCUITEMID_CHILD>(m_pidls[m.index].get()));
         pts.push_back({m.to.x - origin.x, m.to.y - origin.y});
     }
-    CallDeadline deadline;
     Stopwatch watch(profile);
     const bool ok = SUCCEEDED(m_view->SelectAndPositionItems(static_cast<UINT>(ids.size()), ids.data(), pts.data(), SVSI_POSITIONITEM));
     watch.Mark(&Profile::position);
@@ -285,7 +247,6 @@ bool DesktopView::Locate(const std::vector<int>& indices, std::vector<Pt>& at, s
     at.assign(indices.size(), Pt{});
     found.assign(indices.size(), 0);
     if (!m_view || !m_list) return false;
-    CallDeadline deadline;
     Stopwatch watch(profile);
     POINT origin{};
     ClientToScreen(m_list, &origin);

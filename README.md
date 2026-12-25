@@ -117,17 +117,22 @@ When reporting a problem, choose "Copy diagnostic info" in the menu and paste it
 
 ## 效能 / Performance
 
-在 GitHub Actions 的 Windows Server 2022／2025 主機上量測（每次 CI 都會重新量測，數字會隨主機略有變動）：
+在 GitHub Actions 的 Windows Server 2022／2025 主機上量測（每次 CI 都會重新量測，數字會隨主機變動）：
 
 | 項目 | 數值 |
 |---|---|
-| 啟動到區塊顯示 | 約 0.11–0.14 秒 |
+| 啟動到區塊顯示 | 約 0.13–0.14 秒 |
+| 閒置時 CPU | 30 秒內量不到（0 毫秒） |
 | 閒置時記憶體（working set） | 約 8–9 MB |
-| 閒置時 CPU | 幾乎為 0（整段約 3 分鐘的測試，含所有操作，共用 0.3–0.5 秒） |
-| 歸類 15 個圖示 | 約 10–20 毫秒 |
-| 歸類 300 個圖示 | 約 30–85 毫秒 |
+| 讀取桌面 | 每個圖示約 0.1–0.2 毫秒（300 個圖示約 40–60 毫秒） |
+| 歸類，移動少量圖示 | 15 個圖示的桌面約 5–11 毫秒 |
+| 歸類，移動大量圖示 | 每移動一個圖示約 1–4 毫秒（由 Windows 重繪桌面決定） |
+| 進入編輯模式 | 約 0.11 秒 |
+| 編輯模式拖曳區塊 | 每次滑鼠移動約 1 毫秒 CPU |
 
-Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.11–0.14 s from launch to zones on screen, 8–9 MB working set and practically no CPU while idle, 10–20 ms to sort 15 icons and 30–85 ms to sort 300.
+讀取桌面的時間有九成花在向檔案總管逐一詢問圖示位置，這是 Windows 介面的下限；程式本身的歸類計算在 300 個圖示時不到 1 毫秒。
+
+Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.13 s from launch to zones on screen; no measurable CPU and 8–9 MB while idle; reading the desktop costs 0.1–0.2 ms per icon (nine tenths of it is Explorer answering where each icon is); moving an icon costs 1–4 ms, which is Windows redrawing the desktop; the sorting logic itself takes under 1 ms for 300 icons.
 
 ## 編譯 / Build
 

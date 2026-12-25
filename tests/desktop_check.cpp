@@ -1209,7 +1209,7 @@ int Run(int argc, wchar_t** argv) {
                             mem.PeakWorkingSetSize / 1048576.0, GetGuiResources(proc, GR_GDIOBJECTS), GetGuiResources(proc, GR_USEROBJECTS));
                 CloseHandle(proc);
             }
-            {   // Explorer stops answering: a command must give up instead of freezing the program for good
+            {   // Explorer stops answering for a while, with a command under way
                 DWORD shell = 0;
                 GetWindowThreadProcessId(FindWindowW(L"Progman", nullptr), &shell);
                 HANDLE explorer = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, shell);
@@ -1217,29 +1217,14 @@ int Run(int argc, wchar_t** argv) {
                 HMODULE nt = GetModuleHandleW(L"ntdll.dll");
                 Fn suspend = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "NtSuspendProcess")));
                 Fn resume = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "NtResumeProcess")));
-                if (OpenClipboard(nullptr)) { EmptyClipboard(); CloseClipboard(); }
                 if (explorer && suspend && resume && suspend(explorer) >= 0) {
-                    // Both commands wait for Explorer. Only once the sort has given up can the second one run, and
-                    // it then reports, on the clipboard, that the desktop could not be read.
-                    const DWORD began = GetTickCount();
+                    // The command waits for as long as Explorer is stuck (there is no tray to click meanwhile either).
                     PostMessageW(app3, WM_COMMAND, CmdSort, 0);
-                    PostMessageW(app3, WM_COMMAND, CmdDiagnostics, 0);
-                    bool gaveUp = false;
-                    while (!gaveUp && GetTickCount() - began < 60000) {
-                        Sleep(500);
-                        if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(nullptr)) continue;
-                        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
-                            if (const wchar_t* text = static_cast<const wchar_t*>(GlobalLock(h))) {
-                                gaveUp = wcsstr(text, L"could NOT be read") != nullptr;
-                                GlobalUnlock(h);
-                            }
-                        }
-                        CloseClipboard();
-                    }
-                    std::printf("      with Explorer suspended, two commands gave up after %lu ms\n", GetTickCount() - began);
+                    Sleep(10000);
                     resume(explorer);
                     Pump(10000);
-                    Check(gaveUp, "commands give up when Explorer does not answer");
+                    DWORD_PTR ignored = 0;
+                    Check(SendMessageTimeoutW(app3, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &ignored) != 0, "the program carries on after Explorer hung for a while");
                     sort3();
                     CheckSorted(BringOnScreen(big), "and sorting works again once Explorer is back", 9, sort3);
                 } else {
@@ -1294,7 +1279,8 @@ int Run(int argc, wchar_t** argv) {
                   show("sort everything", p);
                   Pump(1500);
                   p = {};
-                  timeIt("  sort again, nothing to move", 1, [&] { SortDesktop(v, bench, screen, false, r); });
+                  SortReport again;
+                  timeIt("  sort again, nothing to move", 1, [&] { SortDesktop(v, bench, screen, false, again); });
                   show("sort again", p);
                   p = {};
                   int n = 0;
@@ -1306,12 +1292,13 @@ int Run(int argc, wchar_t** argv) {
                   DWORD_PTR ignored = 0;
                   SendMessageTimeoutW(list, WM_SETREDRAW, FALSE, 0, SMTO_ABORTIFHUNG, 1000, &ignored);
                   p = {};
-                  timeIt("  sort everything, redraw held", 1, [&] { SortDesktop(v, bench, screen, false, r); });
+                  SortReport held;
+                  timeIt("  sort everything, redraw held", 1, [&] { SortDesktop(v, bench, screen, false, held); });
                   SendMessageTimeoutW(list, WM_SETREDRAW, TRUE, 0, SMTO_ABORTIFHUNG, 1000, &ignored);
                   RedrawWindow(list, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
                   show("redraw held", p);
                   Pump(1500);
-                  RestoreIcons(v, r.before, n);
+                  RestoreIcons(v, held.before, n);
                   Pump(1500);
                 }
             };
