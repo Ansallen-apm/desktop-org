@@ -11,6 +11,7 @@
 #include "screen.h"
 #include <shellapi.h>
 #include <algorithm>
+#include <psapi.h>
 #include <climits>
 #include <cstdio>
 #include <string>
@@ -1085,7 +1086,75 @@ int Run(int argc, wchar_t** argv) {
         SystemParametersInfoW(kSetScale, UINT(-current), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
         Pump(6000);
         Check(DpiAt(PrimaryWorkArea()) == 96, "scaling restored");
-        if (app3) Check(quit(app3), "exit");
+        // ── cost: what the program used over this whole stage, and how long the desktop calls take ──
+        if (app3) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(app3, &pid);
+            if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                FILETIME created, exited, kernel, user, nowTime;
+                GetProcessTimes(proc, &created, &exited, &kernel, &user);
+                GetSystemTimeAsFileTime(&nowTime);
+                auto ms = [](const FILETIME& f) { return double((ULONGLONG(f.dwHighDateTime) << 32) | f.dwLowDateTime) / 10000.0; };
+                PROCESS_MEMORY_COUNTERS mem{};
+                mem.cb = sizeof(mem);
+                K32GetProcessMemoryInfo(proc, &mem, sizeof(mem));
+                std::printf("PERF  program: ran %.0f s, used %.0f ms of CPU, %.1f MB working set (peak %.1f), %lu GDI and %lu USER objects\n",
+                            (ms(nowTime) - ms(created)) / 1000, ms(kernel) + ms(user), mem.WorkingSetSize / 1048576.0,
+                            mem.PeakWorkingSetSize / 1048576.0, GetGuiResources(proc, GR_GDIOBJECTS), GetGuiResources(proc, GR_USEROBJECTS));
+                CloseHandle(proc);
+            }
+            Check(quit(app3), "exit");
+        }
+        {
+            auto timeIt = [](const char* what, int times, const std::function<void()>& f) {
+                LARGE_INTEGER freq, a, b;
+                QueryPerformanceFrequency(&freq);
+                QueryPerformanceCounter(&a);
+                for (int k = 0; k < times; ++k) f();
+                QueryPerformanceCounter(&b);
+                std::printf("PERF  %s: %.1f ms\n", what, double(b.QuadPart - a.QuadPart) * 1000 / freq.QuadPart / times);
+            };
+            const ScreenInfo screen = MakeScreenInfo();
+            std::vector<Zone> bench{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() - 40, L"Bench", RGB(40, 70, 110), L".bench, .pdf, .jpg, .txt")};
+            auto measure = [&](const char* label) {
+                Read(d);
+                std::printf("PERF  %s: %d icons\n", label, int(d.icons.size()));
+                timeIt("  connect to the desktop", 5, [] { DesktopView v; v.Connect(); });
+                timeIt("  read all icons, new connection", 5, [] { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s); });
+                { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s); timeIt("  read all icons again, same connection", 5, [&] { v.Read(s); }); }
+                // scatter, then a complete sort as the program does it
+                { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s);
+                  std::vector<IconMove> out;
+                  int k = 0;
+                  for (size_t i = 0; i < s.icons.size(); ++i)
+                      if (s.icons[i].name.rfind(L"dorg ", 0) == 0 || s.icons[i].name.rfind(L"bench ", 0) == 0)
+                          out.push_back({int(i), Pt{w.left + s.grid.iconOffset.x + (k % 20) * 7, w.bottom - s.grid.cellH - (k++ / 20) * 5}});
+                  v.Position(out);
+                  Pump(2000);
+                }
+                timeIt("  sort everything", 1, [&] { DesktopView v; SortReport r; v.Connect(); SortDesktop(v, bench, screen, false, r); std::printf("PERF    placed %d\n", r.placed); });
+                Pump(1500);
+                timeIt("  sort again, nothing to move", 3, [&] { DesktopView v; SortReport r; v.Connect(); SortDesktop(v, bench, screen, false, r); });
+            };
+            measure("a small desktop");
+            const int extra = 300;
+            for (int k = 0; k < extra; ++k) {
+                wchar_t name[64];
+                swprintf(name, 64, L"bench %03d.bench", k);
+                CloseHandle(CreateFileW((desk + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+            }
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
+            const size_t had = d.icons.size();
+            if (WaitFor([&] { return Read(d) && d.icons.size() >= had + extra; }, 60000)) measure("a crowded desktop");
+            else std::printf("SKIP  the extra icons did not appear (%d of %d)\n", int(d.icons.size() - had), extra);
+            for (int k = 0; k < extra; ++k) {
+                wchar_t name[64];
+                swprintf(name, 64, L"bench %03d.bench", k);
+                DeleteFileW((desk + name).c_str());
+            }
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
+            Check(WaitFor([&] { return Read(d) && d.icons.size() <= had; }, 60000), "the extra icons are gone again");
+        }
         Read(d);
     }
 
