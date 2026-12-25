@@ -23,14 +23,8 @@ static BOOL CALLBACK FindIconHost(HWND hwnd, LPARAM lp) {
 }
 
 // The desktop window layout is undocumented and differs between Windows versions.
-static DesktopHost FindHost() {
+static DesktopHost LookForHost(HWND progman) {
     DesktopHost r;
-    HWND progman = FindWindowW(L"Progman", nullptr);
-    if (!progman) return r;
-    // Asks Explorer to separate the wallpaper from the icons.
-    DWORD_PTR ignored = 0;
-    SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &ignored);
-
     HWND host = nullptr;
     EnumWindows(FindIconHost, reinterpret_cast<LPARAM>(&host));
     if (!host) return r;
@@ -44,6 +38,23 @@ static DesktopHost FindHost() {
         // Windows 10 to 11 23H2: the WorkerW right behind the icon host.
         r.parent = FindWindowExW(nullptr, host, L"WorkerW", nullptr);
     }
+    return r;
+}
+
+static DesktopHost FindHost() {
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    if (!progman) return {};
+    // Explorer separates the wallpaper from the icons when asked. It can take over 100 ms to answer, and
+    // the separation lasts as long as that desktop window does, so ask once per desktop window.
+    static HWND asked = nullptr;
+    if (asked == progman) {
+        DesktopHost r = LookForHost(progman);
+        if (r.parent) return r;
+    }
+    DWORD_PTR ignored = 0;
+    SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_ABORTIFHUNG, 1000, &ignored);
+    DesktopHost r = LookForHost(progman);
+    asked = r.parent ? progman : nullptr;
     return r;
 }
 
@@ -89,6 +100,7 @@ static HWND CreatePart(const Box& r, const ZonePart& part, const DesktopHost& ho
     DWORD style = WS_POPUP, ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     if (host.parent) {
         style = WS_CHILD;
+        ex |= WS_EX_NOPARENTNOTIFY;  // creating and destroying must not wait for Explorer
         MapWindowPoints(nullptr, host.parent, &pos, 1);
     }
     HWND hwnd = CreateWindowExW(ex, part.isTitle ? kTitleClass : kBodyClass, L"", style, pos.x, pos.y, r.Width(), r.Height(),
@@ -109,6 +121,7 @@ bool Backdrop::Show(const std::vector<Zone>& zones, bool behindIcons) {
     Clear();
     if (!RegisterZoneClasses()) return false;
     DesktopHost host = FindHost();
+    if (!host.iconView) return false;  // no desktop right now (Explorer is restarting): nothing to attach to
     if (!behindIcons) host.parent = nullptr;
     for (int pass = 0; pass < 2; ++pass) {
         m_fallback = !host.parent;

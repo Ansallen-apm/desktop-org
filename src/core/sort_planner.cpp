@@ -100,9 +100,13 @@ SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& a
     };
     for (size_t z = 0; z < zones.size(); ++z) {
         std::sort(members[z].begin(), members[z].end(), before);
-        // Icons already inside keep priority when space runs out.
-        std::stable_partition(members[z].begin(), members[z].end(),
-                              [&](int i) { return IconInBox(at(icons[i].pos), icons[i].pos, zones[z].rect); });
+        // When space runs out, icons already holding a cell of the zone keep priority, then those merely
+        // inside its outline (on the title, say), then the rest. Whoever has to stay out then blocks no cell;
+        // otherwise each one left out would cost another its place.
+        auto holdsCell = [&](int i) { return areas[z].content.Contains(IconCell(at(icons[i].pos), icons[i].pos)); };
+        auto inside = [&](int i) { return IconInBox(at(icons[i].pos), icons[i].pos, zones[z].rect); };
+        std::stable_partition(members[z].begin(), members[z].end(), inside);
+        std::stable_partition(members[z].begin(), members[z].end(), holdsCell);
     }
 
     // An icon that does not fit stays put and becomes an obstacle, which can cost further cells.

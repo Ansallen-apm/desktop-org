@@ -8,12 +8,23 @@ std::wstring ConfigStore::DefaultPath() {
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &p))) dir = p;
     CoTaskMemFree(p);
+    if (dir.empty()) {  // no profile folder: next to the program rather than at the root of the current drive
+        wchar_t exe[MAX_PATH] = L"";
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        dir = exe;
+        dir.erase(dir.find_last_of(L"\\/") == std::wstring::npos ? 0 : dir.find_last_of(L"\\/"));
+    }
     return dir + L"\\DesktopOrg\\config.ini";
 }
 
-static bool ReadAll(const std::wstring& path, std::string& out) {
+// busy = another program has the file open right now, so trying again shortly can help.
+static bool ReadAll(const std::wstring& path, std::string& out, bool& busy) {
+    busy = false;
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    if (f == INVALID_HANDLE_VALUE) {
+        busy = GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_LOCK_VIOLATION;
+        return false;
+    }
     LARGE_INTEGER size{};
     bool ok = GetFileSizeEx(f, &size) && size.QuadPart <= 4 * 1024 * 1024;
     if (ok) {
@@ -26,9 +37,11 @@ static bool ReadAll(const std::wstring& path, std::string& out) {
 }
 
 static std::wstring Decode(const std::string& s) {
-    bool utf8 = s.compare(0, 3, "\xEF\xBB\xBF") == 0;
-    const char* p = s.data() + (utf8 ? 3 : 0);
-    int n = static_cast<int>(s.size()) - (utf8 ? 3 : 0);
+    const bool bom = s.compare(0, 3, "\xEF\xBB\xBF") == 0;
+    const char* p = s.data() + (bom ? 3 : 0);
+    int n = static_cast<int>(s.size()) - (bom ? 3 : 0);
+    // Files we write have the mark. One edited by hand may not: UTF-8 if it is valid as such, else the system code page.
+    const bool utf8 = bom || (n > 0 && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, n, nullptr, 0) > 0);
     UINT cp = utf8 ? CP_UTF8 : CP_ACP;
     int len = n > 0 ? MultiByteToWideChar(cp, 0, p, n, nullptr, 0) : 0;
     std::wstring w(len, L'\0');
@@ -58,7 +71,8 @@ LoadedConfig ConfigStore::Load() const {
     // Sync and antivirus tools hold files open for a moment.
     std::string raw;
     bool read = false;
-    for (int attempt = 0; attempt < 10 && !(read = ReadAll(m_path, raw)); ++attempt) Sleep(100);
+    bool busy = false;
+    for (int attempt = 0; attempt < 10 && !(read = ReadAll(m_path, raw, busy)) && busy; ++attempt) Sleep(100);
     if (!read) {
         m_keepFile = true;
         r.status = LoadedConfig::Unreadable;
@@ -69,9 +83,10 @@ LoadedConfig ConfigStore::Load() const {
     if (st == ConfigStatus::Ok) {
         r.status = LoadedConfig::Loaded;
         // The next save drops what could not be read, so keep a copy of the file as it is.
-        if (r.skipped > 0 && (r.backup = BackUp(m_path, L".corrupt.bak")).empty()) {
-            m_keepFile = true;
-            r.backup = m_path;
+        if (r.skipped > 0) {
+            r.backup = BackUp(m_path, L".corrupt.bak");
+            if (r.backup.empty()) { m_keepFile = true; r.backup = m_path; }
+            else Save(r.zones);  // so this is reported once, not at every start
         }
         return r;
     }
@@ -93,6 +108,8 @@ LoadedConfig ConfigStore::Load() const {
         m_keepFile = true;
         r.status = LoadedConfig::Unreadable;
         r.backup = m_path;
+    } else {
+        DeleteFileW(m_path.c_str());  // the copy is kept; otherwise this would be reported at every start
     }
     return r;
 }

@@ -1,4 +1,5 @@
 #include "rules.h"
+#include <set>
 #include <algorithm>
 #include <cwctype>
 
@@ -10,6 +11,7 @@ static wchar_t LowerChar(wchar_t c) {
     if (c < 0x80) return (c >= L'A' && c <= L'Z') ? wchar_t(c + 32) : c;
     if ((c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) || (c >= 0x410 && c <= 0x42F)) return wchar_t(c + 32);
     if (c >= 0x400 && c <= 0x40F) return wchar_t(c + 80);
+    if (c == 0x130 || c == 0x131) return c;  // dotted capital I and dotless small i are not a pair
     if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return (c & 1) ? c : wchar_t(c + 1);  // pairs: even is upper
     if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? wchar_t(c + 1) : c;  // pairs: odd is upper
     if (c == 0x178) return 0xFF;
@@ -48,6 +50,7 @@ static std::wstring NormalizeRule(const std::wstring& raw) {
 std::vector<std::wstring> ParseRules(const std::wstring& text, std::vector<std::wstring>* invalid) {
     const wchar_t* sep = L",; \t\r\n\x3000\xFF0C\xFF1B\x3001";
     std::vector<std::wstring> out;
+    std::set<std::wstring> seen;
     size_t pos = 0;
     while ((pos = text.find_first_not_of(sep, pos)) != std::wstring::npos) {
         size_t end = text.find_first_of(sep, pos);
@@ -55,7 +58,7 @@ std::vector<std::wstring> ParseRules(const std::wstring& text, std::vector<std::
         std::wstring raw = text.substr(pos, end - pos), rule = NormalizeRule(raw);
         if (rule.empty()) {
             if (invalid) invalid->push_back(raw);
-        } else if (std::find(out.begin(), out.end(), rule) == out.end()) {
+        } else if (seen.insert(rule).second) {
             out.push_back(rule);
         }
         pos = end;

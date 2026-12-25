@@ -81,6 +81,9 @@ bool EditWindow::Run() {
             break;
         }
         bool ours = msg.hwnd == m_hwnd || msg.hwnd == m_bar || IsChild(m_bar, msg.hwnd);
+        // A key still held from closing a dialog repeats; only a fresh press counts here.
+        const bool repeat = msg.message == WM_KEYDOWN && (msg.lParam & (1 << 30)) != 0;
+        if (repeat && ours && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) continue;
         if (msg.message == WM_KEYDOWN && ours && msg.wParam == VK_ESCAPE) {
             if (m_drag != Drag::None) EndDrag(false); else Finish(false);
             continue;
@@ -280,7 +283,7 @@ void EditWindow::EditRules(int index) {
     for (const RuleConflict& c : taken)
         list += (list.empty() ? L"" : L"\n") + RuleLabel(c.rule) + L"  -  " + m_editor.Zones()[c.owner].zone.name;
     if (!taken.empty() &&
-        MessageBoxW(m_hwnd, Format(S::RulesConflict, {list}).c_str(), L"DesktopOrg", MB_YESNO | MB_ICONQUESTION) != IDYES) {
+        MessageAtCursor(m_hwnd, Format(S::RulesConflict, {list}), MB_YESNO | MB_ICONQUESTION) != IDYES) {
         rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const std::wstring& r) {
             return std::any_of(taken.begin(), taken.end(), [&](const RuleConflict& c) { return c.rule == r; }); }), rules.end());
     }
@@ -299,11 +302,12 @@ void EditWindow::DrawZone(HDC dc, const Zone& z, const Box& at) const {
     HFONT font = CreateTitleFont(dpi);
     HGDIOBJ old = SelectObject(dc, font);
     const UINT fmt = DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-    RECT t{r.left + 8, r.top, r.right - 8, r.top + TitleHeight(dpi)};
+    const int pad = Scale(8, dpi);
+    RECT t{r.left + pad, r.top, r.right - pad, r.top + TitleHeight(dpi)};
     DrawTextW(dc, z.name.c_str(), -1, &t, fmt | DT_VCENTER | DT_SINGLELINE);
     std::wstring rules;
     for (const auto& x : z.rules) rules += (rules.empty() ? L"" : L", ") + RuleLabel(x);
-    t = {r.left + 8, t.bottom, r.right - 8, r.bottom - 8};
+    t = {r.left + pad, t.bottom, r.right - pad, r.bottom - pad};
     if (t.bottom > t.top) DrawTextW(dc, rules.c_str(), -1, &t, fmt | DT_WORDBREAK);
     SelectObject(dc, old);
     DeleteObject(font);
@@ -332,9 +336,11 @@ void EditWindow::Paint() {
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(255, 255, 255));
     const auto& zones = m_editor.Zones();
+    const Box dirty = Box{part.left, part.top, part.right, part.bottom}.Offset(m_origin.x, m_origin.y);
     for (size_t i = 0; i < zones.size(); ++i) {
         bool dragged = int(i) == m_index && (m_drag == Drag::Move || m_drag == Drag::Resize);
-        DrawZone(dc, zones[i].zone, dragged ? DragBox() : zones[i].zone.rect);
+        const Box at = dragged ? DragBox() : zones[i].zone.rect;
+        if (at.Intersects(dirty)) DrawZone(dc, zones[i].zone, at);
     }
     if (m_drag == Drag::Create) {
         RECT r = ToRect(DragBox().Offset(-m_origin.x, -m_origin.y));

@@ -50,6 +50,20 @@ public:
         if (!autoArrangeSticky) state.autoArrange = on;
         return true;
     }
+    int  locates = 0;
+    bool failLocate = false;
+    bool Locate(const std::vector<int>& indices, std::vector<Pt>& at, std::vector<char>& found) override {
+        ++locates;
+        if (failLocate) return false;
+        at.assign(indices.size(), Pt{});
+        found.assign(indices.size(), 0);
+        for (size_t k = 0; k < indices.size(); ++k) {
+            if (indices[k] < 0 || indices[k] >= int(m_last.icons.size())) return false;
+            for (auto& i : state.icons)
+                if (i.id == m_last.icons[indices[k]].id) { at[k] = i.pos; found[k] = 1; }
+        }
+        return true;
+    }
     bool Position(const std::vector<IconMove>& moves) override {
         ++positions;
         if (failPosition) return false;

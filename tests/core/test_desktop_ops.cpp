@@ -209,7 +209,7 @@ TEST(Sort, FailureWhilePositioningStillAllowsUndo) {
     EXPECT_EQ(r.before.size(), 1u);
 
     FakeDesktop desk2;
-    desk2.failReadAt = 2;  // the check after positioning fails
+    desk2.failLocate = true;  // the check after positioning fails
     desk2.Add(L"a.pdf", {16, 2});
     EXPECT_EQ(SortDesktop(desk2, PdfZone(), PlainScreen(), false, r), ActionResult::Failed);
     EXPECT_EQ(r.before.size(), 1u);
@@ -262,9 +262,9 @@ TEST(Sort, FileDeletedMeanwhile) {
 
 TEST(Sort, StragglerDeletedBeforeTheRetry) {
     struct Desk : FakeDesktop {
-        bool Read(DesktopSnapshot& o) override {
-            bool ok = FakeDesktop::Read(o);
-            if (reads == 2) state.icons.clear();  // gone right after the check saw it in the wrong place
+        bool Locate(const std::vector<int>& i, std::vector<Pt>& at, std::vector<char>& found) override {
+            bool ok = FakeDesktop::Locate(i, at, found);
+            if (locates == 1) state.icons.clear();  // gone right after the check saw it in the wrong place
             return ok;
         }
     } desk;
@@ -566,4 +566,18 @@ TEST(MoveWithZone, AZoneLaidOutAgainAvoidsIconsOfAnotherMovedZone) {
     EXPECT_EQ(MoveIconsWithZones(desk, shown, e, &screen), ActionResult::Ok);
     EXPECT_EQ(desk.At(L"from far"), (Pt{1944, 2}));
     EXPECT_EQ(desk.At(L"from near"), (Pt{2064, 2}));  // the next free cell
+}
+
+TEST(Sort, ChecksOnlyTheIconsItMoved) {
+    FakeDesktop desk;
+    for (int i = 0; i < 50; ++i) desk.Add(L"other" + std::to_wstring(i) + L".txt", {16, 2 + 100 * i});
+    desk.Add(L"a.pdf", {96, 902});
+    SortReport r;
+    EXPECT_EQ(SortDesktop(desk, PdfZone(), PlainScreen(), false, r), ActionResult::Ok);
+    EXPECT_EQ(desk.reads, 1);     // the desktop is read once; afterwards only the moved icon is looked at
+    EXPECT_EQ(desk.locates, 1);
+    desk.reads = desk.locates = 0;
+    EXPECT_EQ(SortDesktop(desk, PdfZone(), PlainScreen(), false, r), ActionResult::Ok);
+    EXPECT_EQ(desk.reads, 1);     // nothing to move: nothing to check
+    EXPECT_EQ(desk.locates, 0);
 }

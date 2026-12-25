@@ -1209,6 +1209,33 @@ int Run(int argc, wchar_t** argv) {
                             mem.PeakWorkingSetSize / 1048576.0, GetGuiResources(proc, GR_GDIOBJECTS), GetGuiResources(proc, GR_USEROBJECTS));
                 CloseHandle(proc);
             }
+            {   // Explorer stops answering: a command must give up instead of freezing the program for good
+                DWORD shell = 0;
+                GetWindowThreadProcessId(FindWindowW(L"Progman", nullptr), &shell);
+                HANDLE explorer = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, shell);
+                using Fn = LONG (WINAPI*)(HANDLE);
+                HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+                Fn suspend = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "NtSuspendProcess")));
+                Fn resume = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(nt, "NtResumeProcess")));
+                if (explorer && suspend && resume && suspend(explorer) >= 0) {
+                    const DWORD began = GetTickCount();
+                    PostMessageW(app3, WM_COMMAND, CmdSort, 0);
+                    Sleep(3000);  // by now it is waiting for Explorer
+                    bool answers = false;
+                    DWORD_PTR ignored = 0;
+                    while (!answers && GetTickCount() - began < 40000)
+                        answers = SendMessageTimeoutW(app3, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 1000, &ignored) != 0;
+                    std::printf("      with Explorer suspended the program answered again after %lu ms\n", GetTickCount() - began);
+                    resume(explorer);
+                    Pump(8000);
+                    Check(answers, "a command gives up when Explorer does not answer");
+                    sort3();
+                    CheckSorted(BringOnScreen(big), "and sorting works again once Explorer is back", 9, sort3);
+                } else {
+                    std::printf("SKIP  Explorer could not be suspended\n");
+                }
+                if (explorer) CloseHandle(explorer);
+            }
             Check(quit(app3), "exit");
         }
         {
@@ -1221,8 +1248,8 @@ int Run(int argc, wchar_t** argv) {
                 std::printf("PERF  %s: %.1f ms\n", what, double(b.QuadPart - a.QuadPart) * 1000 / freq.QuadPart / times);
             };
             const ScreenInfo screen = MakeScreenInfo();
-            // one zone over most of the screen that takes the .bench files; .other files stay where they are
-            std::vector<Zone> bench{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() - 40, L"Bench", RGB(40, 70, 110), L".bench")};
+            // one zone over most of the screen that takes every test file, as many as fit
+            std::vector<Zone> bench{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() - 40, L"Bench", RGB(40, 70, 110), L".bench, .other, .pdf, .jpg, .txt")};
             auto show = [](const char* what, const DesktopView::Profile& p) {
                 std::printf("PERF    %s: %d read(s) of %d icons: list %.1f + locate %.1f + describe %.1f (%d new) + grid %.1f ms; "
                             "position %d icons %.1f ms\n", what, p.reads, p.reads ? p.items / p.reads : 0, p.enumerate, p.locate, p.describe,
@@ -1245,7 +1272,7 @@ int Run(int argc, wchar_t** argv) {
                   std::vector<IconMove> out;
                   int k = 0;
                   for (size_t i = 0; i < s.icons.size(); ++i)
-                      if (s.icons[i].name.rfind(L"bench ", 0) == 0)
+                      if (s.icons[i].name.rfind(L"bench ", 0) == 0 || s.icons[i].name.rfind(L"dorg ", 0) == 0)
                           out.push_back({int(i), Pt{w.left + s.grid.iconOffset.x, w.top + 2 + s.grid.cellH * (1 + k++ % 8)}});
                   v.Position(out);
                   Pump(2000);

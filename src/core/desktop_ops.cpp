@@ -93,36 +93,25 @@ std::vector<Pt> MoveSteps(const DesktopSnapshot& d, const std::vector<Zone>& zon
 
 // Positions icons and checks the result. Explorer may bump an icon whose target was still occupied
 // while the batch was running, so stragglers get a second attempt.
-static ActionResult Apply(IconDesktop& desk, DesktopSnapshot d, const std::vector<IconMove>& moves) {
-    if (moves.empty()) return ActionResult::Ok;
-    std::vector<std::pair<std::wstring, Pt>> targets;
-    for (const IconMove& m : moves) targets.push_back({d.icons[m.index].id, m.to});
-
+static ActionResult Apply(IconDesktop& desk, const DesktopSnapshot& d, std::vector<IconMove> moves) {
+    // Explorer may put an icon elsewhere (a taken cell, a race with its own layout): look, and try those once more.
     for (int attempt = 0; attempt < 2; ++attempt) {
-        std::map<std::wstring, int> index;
-        for (size_t i = 0; i < d.icons.size(); ++i) index[d.icons[i].id] = static_cast<int>(i);
-        std::vector<IconMove> batch;
-        for (const auto& t : targets) {
-            auto it = index.find(t.first);
-            if (it != index.end()) batch.push_back({it->second, t.second});  // else deleted meanwhile
+        if (moves.empty()) return ActionResult::Ok;
+        std::vector<int> indices;
+        for (const IconMove& m : moves) indices.push_back(m.index);
+        std::vector<Pt> at;
+        std::vector<char> found;
+        if (!desk.Position(moves) || !desk.Locate(indices, at, found) || at.size() != moves.size() || found.size() != moves.size())
+            return ActionResult::Failed;
+        std::vector<IconMove> wrong;
+        for (size_t k = 0; k < moves.size(); ++k) {
+            if (!found[k]) continue;  // deleted meanwhile
+            const GridMetrics& g = GridOf(d, moves[k].to);
+            if (std::abs(at[k].x - moves[k].to.x) > g.cellW / 2 || std::abs(at[k].y - moves[k].to.y) > g.cellH / 2) wrong.push_back(moves[k]);
         }
-        if (batch.empty()) return ActionResult::Ok;
-        if (!desk.Position(batch) || !desk.Read(d)) return ActionResult::Failed;
-
-        IconPositions at;
-        for (const IconInfo& i : d.icons) at[i.id] = i.pos;
-        std::vector<std::pair<std::wstring, Pt>> wrong;
-        for (const auto& t : targets) {
-            auto it = at.find(t.first);
-            if (it == at.end()) continue;
-            const GridMetrics& g = GridOf(d, t.second);
-            if (std::abs(it->second.x - t.second.x) > g.cellW / 2 || std::abs(it->second.y - t.second.y) > g.cellH / 2)
-                wrong.push_back(t);
-        }
-        if (wrong.empty()) return ActionResult::Ok;
-        targets = wrong;
+        moves.swap(wrong);
     }
-    return ActionResult::Misplaced;
+    return moves.empty() ? ActionResult::Ok : ActionResult::Misplaced;
 }
 
 ActionResult SortDesktop(IconDesktop& desk, const std::vector<Zone>& zones, const ScreenInfo& screen,

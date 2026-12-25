@@ -27,6 +27,32 @@ static void CenterAtCursor(HWND dlg) {
                  (mi.rcWork.top + mi.rcWork.bottom - (r.bottom - r.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 }
 
+// Message boxes and the colour dialog centre on their owner, which here spans every monitor.
+static thread_local HHOOK g_placeHook = nullptr;
+static LRESULT CALLBACK PlaceHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HCBT_ACTIVATE && g_placeHook) {
+        HHOOK hook = g_placeHook;
+        g_placeHook = nullptr;
+        UnhookWindowsHookEx(hook);
+        CenterAtCursor(reinterpret_cast<HWND>(wp));
+        return 0;
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+static void PlaceNextDialogAtCursor() {
+    if (!g_placeHook) g_placeHook = SetWindowsHookExW(WH_CBT, PlaceHook, nullptr, GetCurrentThreadId());
+}
+static void StopPlacing() {
+    if (g_placeHook) { UnhookWindowsHookEx(g_placeHook); g_placeHook = nullptr; }
+}
+
+int MessageAtCursor(HWND owner, const std::wstring& text, UINT flags) {
+    PlaceNextDialogAtCursor();
+    int r = MessageBoxW(owner, text.c_str(), L"DesktopOrg", flags);
+    StopPlacing();
+    return r;
+}
+
 static void SetCommonTexts(HWND dlg, const std::wstring& title, S prompt) {
     SetWindowTextW(dlg, title.c_str());
     SetDlgItemTextW(dlg, IDC_PROMPT, T(prompt));
@@ -112,7 +138,10 @@ bool AskColor(HWND owner, std::uint32_t& color) {
     cc.lpCustColors = custom;
     cc.rgbResult = color;
     cc.Flags = CC_FULLOPEN | CC_RGBINIT;
-    if (!ChooseColorW(&cc)) return false;
+    PlaceNextDialogAtCursor();
+    const bool chosen = ChooseColorW(&cc) != 0;
+    StopPlacing();
+    if (!chosen) return false;
     color = cc.rgbResult;
     return true;
 }

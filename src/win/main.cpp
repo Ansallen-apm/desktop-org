@@ -28,7 +28,7 @@ private:
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
 
-    void LoadConfig();
+    void LoadConfig(std::vector<std::wstring>& warnings, std::vector<std::wstring>& notes);
     void AddTray();
     void Notify(const std::wstring& text, DWORD icon = NIIF_INFO);
     void Notify(const Summary& s);
@@ -69,13 +69,19 @@ int App::Run(HINSTANCE inst) {
         MessageBoxW(nullptr, T(S::StartFailed), L"DesktopOrg", MB_ICONERROR);
         return 1;
     }
-    AddTray();
-    LoadConfig();
+    // Zones first: the tray can take seconds to answer at logon, and a warning waits for the user.
+    std::vector<std::wstring> warnings, notes;
+    LoadConfig(warnings, notes);
     RefreshBackdrop();
-    if (!RegisterHotKey(m_hwnd, HotkeyToggle, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'D'))
-        Notify(Format(S::HotkeyBusy, {L"Ctrl+Shift+D"}), NIIF_WARNING);
-    if (!RegisterHotKey(m_hwnd, HotkeyEdit, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'E'))
-        Notify(Format(S::HotkeyBusy, {L"Ctrl+Shift+E"}), NIIF_WARNING);
+    AddTray();
+    std::wstring taken;
+    if (!RegisterHotKey(m_hwnd, HotkeyToggle, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'D')) taken = L"Ctrl+Shift+D";
+    if (!RegisterHotKey(m_hwnd, HotkeyEdit, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'E')) taken += (taken.empty() ? L"" : L", ") + std::wstring(L"Ctrl+Shift+E");
+    if (!taken.empty()) Notify(Format(S::HotkeyBusy, {taken}), NIIF_WARNING);
+    else for (const std::wstring& n : notes) Notify(n);
+    m_busy = true;  // no command may start underneath a message box
+    for (const std::wstring& w : warnings) Warn(w);
+    m_busy = false;
     SetTimer(m_hwnd, TimerWatch, 3000, nullptr);
     SetTimer(m_hwnd, TimerTrim, 5000, nullptr);
 
@@ -87,18 +93,18 @@ int App::Run(HINSTANCE inst) {
     return 0;
 }
 
-void App::LoadConfig() {
+void App::LoadConfig(std::vector<std::wstring>& warnings, std::vector<std::wstring>& notes) {
     LoadedConfig c = m_store.Load();
     m_zones = c.zones;
     m_configStatus = c.status;
     if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt || c.status == LoadedConfig::Unreadable)
         m_zones = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
-    if (c.status == LoadedConfig::Corrupt) Warn(Format(S::ConfigCorrupt, {c.backup}));
-    if (c.status == LoadedConfig::Unreadable) Warn(Format(S::ConfigUnreadable, {c.backup}));
-    if (c.status == LoadedConfig::Loaded && c.skipped > 0) Warn(Format(S::ConfigPartial, {std::to_wstring(c.skipped), c.backup}));
+    if (c.status == LoadedConfig::Corrupt) warnings.push_back(Format(S::ConfigCorrupt, {c.backup}));
+    if (c.status == LoadedConfig::Unreadable) warnings.push_back(Format(S::ConfigUnreadable, {c.backup}));
+    if (c.status == LoadedConfig::Loaded && c.skipped > 0) warnings.push_back(Format(S::ConfigPartial, {std::to_wstring(c.skipped), c.backup}));
     if (c.status == LoadedConfig::Upgraded) {
-        if (c.rulesLost) Warn(T(S::ConfigRulesLost));
-        else Notify(Format(S::ConfigUpgraded, {c.backup}));
+        if (c.rulesLost) warnings.push_back(T(S::ConfigRulesLost));
+        else notes.push_back(Format(S::ConfigUpgraded, {c.backup}));
     }
 }
 
@@ -123,7 +129,9 @@ void App::Notify(const std::wstring& text, DWORD icon) {
     n.uFlags = NIF_INFO;
     n.dwInfoFlags = icon;
     lstrcpynW(n.szInfoTitle, L"DesktopOrg", ARRAYSIZE(n.szInfoTitle));
-    lstrcpynW(n.szInfo, text.c_str(), ARRAYSIZE(n.szInfo));
+    // Windows shows at most 255 characters; end a longer text visibly rather than mid-word.
+    const size_t room = ARRAYSIZE(n.szInfo) - 1;
+    lstrcpynW(n.szInfo, (text.size() > room ? text.substr(0, room - 1) + L"\x2026" : text).c_str(), ARRAYSIZE(n.szInfo));
     // At logon the taskbar may not exist yet; shown once it announces itself.
     if (Shell_NotifyIconW(NIM_MODIFY, &n)) m_unshown.clear();
     else { m_unshown = text; m_unshownIcon = icon; }
@@ -327,8 +335,11 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (!m_backdrop.IsAlive()) RefreshBackdrop();
             // Explorer was not ready: move behind the icons once that is possible, and say so only if it lasts.
             else if (m_backdrop.UsesFallback()) {
+                // Asking means a message to Explorer: every 3 seconds at first, then once a minute.
+                const int check = m_fallbackChecks++;
+                if (check >= 10 && check % 20 != 0) return 0;
                 if (m_backdrop.CanLeaveFallback()) RefreshBackdrop();
-                else if (++m_fallbackChecks == 10 && !m_fallbackTold) {
+                else if (check == 9 && !m_fallbackTold) {
                     m_fallbackTold = true;
                     Notify(T(S::BackdropFallback), NIIF_WARNING);
                 }
@@ -362,9 +373,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     SetChinese(len > 0 && len < ARRAYSIZE(lang) ? CompareStringOrdinal(lang, 2, L"zh", 2, TRUE) == CSTR_EQUAL
                                                  : SystemUsesTraditionalChinese());
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DesktopOrg.SingleInstance");
-    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+    // Access denied: a copy started "as administrator" holds it.
+    if ((mutex && GetLastError() == ERROR_ALREADY_EXISTS) || (!mutex && GetLastError() == ERROR_ACCESS_DENIED)) {
         if (HWND other = FindWindowW(kMainClass, nullptr)) PostMessageW(other, WM_ALREADY, 0, 0);
-        CloseHandle(mutex);
+        if (mutex) CloseHandle(mutex);
         return 0;
     }
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

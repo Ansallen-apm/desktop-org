@@ -222,3 +222,16 @@ TEST(Planner, RandomInvariants) {
         ASSERT_EQ(again.placed, p.placed) << round;
     }
 }
+
+TEST(Planner, AnIconOnTheTitleDoesNotEmptyAFullZone) {
+    GridMetrics g = Grid();
+    g.snap = true;
+    // room for two cells; a sits on the title strip above them, b and c hold the cells
+    std::vector<Zone> zones{MakeZone({0, 0, 160, 250}, L".pdf", L"Docs")};
+    std::vector<ZoneArea> areas{{Box{0, 50, 160, 250}, Pt{0, 0}}};
+    std::vector<IconInfo> icons{Icon(L"a.pdf", {16, 2}), Icon(L"b.pdf", {16, 102}), Icon(L"c.pdf", {96, 102})};
+    SortPlan p = PlanSort(zones, areas, icons, g);
+    EXPECT_EQ(p.placed, 2);
+    EXPECT_EQ(p.overflow[0], 1);
+    EXPECT_TRUE(p.moves.empty());  // b and c stay where they are, a is the one left out
+}

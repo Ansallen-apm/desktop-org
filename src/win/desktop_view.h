@@ -20,6 +20,7 @@ public:
     bool Read(DesktopSnapshot& out) override;
     bool SetAutoArrange(bool on) override;
     bool Position(const std::vector<IconMove>& moves) override;
+    bool Locate(const std::vector<int>& indices, std::vector<Pt>& at, std::vector<char>& found) override;
     HWND ListWindow() const { return m_list; }
     // Where the time of Read and Position goes, in milliseconds, added up while set. For measurements only.
     struct Profile { double enumerate = 0, locate = 0, describe = 0, grid = 0, position = 0; int items = 0, described = 0, reads = 0, positioned = 0; };

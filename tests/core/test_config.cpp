@@ -141,3 +141,23 @@ TEST(Config, LegacyWithZeroZones) {
     EXPECT_EQ(ParseConfig(L"[Zones]\nCount=0\n", z), ConfigStatus::Legacy);
     EXPECT_TRUE(z.empty());
 }
+
+TEST(Config, ADamagedVersionLineIsNotAnOldFile) {
+    std::vector<Zone> out;
+    const std::wstring zone = L"[Zone0]\nLeft=0\nTop=0\nRight=100\nBottom=100\n";
+    EXPECT_EQ(ParseConfig(L"[Zones]\nVersion=x\nCount=1\n" + zone, out), ConfigStatus::Invalid);
+    EXPECT_EQ(ParseConfig(L"[Zones]\nVersion=2x\nCount=1\n" + zone, out), ConfigStatus::Invalid);
+    EXPECT_EQ(ParseConfig(L"[Zones]\nCount=1\n" + zone, out), ConfigStatus::Legacy);  // version 1 had no such line
+    EXPECT_EQ(ParseConfig(L"[Zones]\nVersion=2\nCount=1\n" + zone + L"Color=12x\n", out), ConfigStatus::Ok);
+    EXPECT_EQ(out[0].color, 0u);  // junk is not read as a number
+}
+
+TEST(Config, AVeryLongRuleListLoadsQuickly) {
+    std::wstring rules;
+    for (int i = 0; i < 60000; ++i) rules += L".e" + std::to_wstring(i) + L",";
+    std::vector<Zone> out;
+    ASSERT_EQ(ParseConfig(L"[Zones]\nVersion=2\nCount=2\n[Zone0]\nLeft=0\nTop=0\nRight=100\nBottom=100\nExtensions=" + rules +
+                          L"\n[Zone1]\nLeft=0\nTop=0\nRight=100\nBottom=100\nExtensions=" + rules + L"\n", out), ConfigStatus::Ok);
+    EXPECT_EQ(out[0].rules.size(), 60000u);
+    EXPECT_TRUE(out[1].rules.empty());  // all taken by the first zone
+}

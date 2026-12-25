@@ -1,4 +1,5 @@
 #include "config_format.h"
+#include <set>
 #include "rules.h"
 #include <algorithm>
 #include <cwchar>
@@ -29,8 +30,10 @@ static bool GetInt(const Section& s, const wchar_t* key, long long& out) {
     auto it = s.find(key);
     if (it == s.end() || it->second.empty()) return false;
     wchar_t* end = nullptr;
-    out = std::wcstoll(it->second.c_str(), &end, 10);
-    return *end == L'\0';
+    const long long v = std::wcstoll(it->second.c_str(), &end, 10);
+    if (*end != L'\0') return false;
+    out = v;
+    return true;
 }
 
 ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones, int* skipped) {
@@ -52,9 +55,11 @@ ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones, int
             sections[cur][ToLower(Trim(line.substr(0, eq)))] = Trim(line.substr(eq + 1));
     }
 
+    std::set<std::wstring> owned;
     long long count = 0, version = 1;
     if (!GetInt(sections[L"zones"], L"count", count) || count < 0 || count > 1000) return ConfigStatus::Invalid;
-    GetInt(sections[L"zones"], L"version", version);
+    // A version line that is there but unreadable is damage, not a file from version 1 (which had none).
+    if (!GetInt(sections[L"zones"], L"version", version) && sections[L"zones"].count(L"version")) return ConfigStatus::Invalid;
 
     for (long long i = 0; i < count; ++i) {
         auto it = sections.find(L"zone" + std::to_wstring(i));
@@ -76,7 +81,7 @@ ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones, int
         auto ext = s.find(L"extensions");
         if (ext != s.end())
             for (const auto& rule : ParseRules(ext->second))
-                if (FindRuleOwner(zones, rule) < 0) z.rules.push_back(rule);  // first zone wins
+                if (owned.insert(rule).second) z.rules.push_back(rule);  // first zone wins
         zones.push_back(z);
     }
     if (count > 0 && zones.empty()) return ConfigStatus::Invalid;

@@ -19,9 +19,11 @@ $zip = Join-Path $Out "$name.zip"
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-Set-Content "$zip.sha256" "$hash  $name.zip" -Encoding ascii
+[IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n")  # Unix line end, so "sha256sum -c" accepts it
 
 # Release notes: this version's section of the changelog.
 $notes = [regex]::Match((Get-Content "$root\CHANGELOG.md" -Raw), "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
 Set-Content (Join-Path $Out 'notes.md') $notes -Encoding utf8
+$pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')
+if (Test-Path $pdb) { Copy-Item $pdb (Join-Path $Out "$name.pdb") }  # kept beside the release to read crash reports
 "packed $zip ($([math]::Round((Get-Item $zip).Length / 1KB)) KB), sha256 $hash"

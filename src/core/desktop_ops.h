@@ -21,6 +21,9 @@ public:
     virtual bool SetAutoArrange(bool on) = 0;
     // IconMove::index refers to the snapshot of the latest successful Read.
     virtual bool Position(const std::vector<IconMove>& moves) = 0;
+    // Where the given icons of the latest Read are now; found[k] = 0 for one that no longer exists.
+    // Much cheaper than reading the whole desktop again.
+    virtual bool Locate(const std::vector<int>& indices, std::vector<Pt>& at, std::vector<char>& found) = 0;
 };
 
 // What the operations need to know about monitors.
