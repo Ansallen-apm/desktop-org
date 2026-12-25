@@ -1,7 +1,7 @@
 #include "dialogs.h"
 #include "resource.h"
 #include "rules.h"
-#include "strings.h"
+#include "ui_text.h"
 #include <commdlg.h>
 #include <algorithm>
 

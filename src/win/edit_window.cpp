@@ -3,7 +3,7 @@
 #include "resource.h"
 #include "rules.h"
 #include "screen.h"
-#include "strings.h"
+#include "ui_text.h"
 #include "zone_painter.h"
 #include <algorithm>
 
@@ -214,7 +214,7 @@ Box EditWindow::DragBox() const {
     int dx = m_to.x - m_from.x, dy = m_to.y - m_from.y;
     if (m_drag == Drag::Create) return ZoneEditor::DragCreate(m_from, m_to);
     const Box& r = m_editor.Zones()[m_index].zone.rect;
-    if (m_drag == Drag::Move) return r.Offset(dx, dy);
+    if (m_drag == Drag::Move) { Pt d = m_editor.SnappedMove(m_index, dx, dy); return r.Offset(d.x, d.y); }
     return ZoneEditor::DragResize(r, m_edges, dx, dy, kMinSize);
 }
 
@@ -226,7 +226,8 @@ void EditWindow::EndDrag(bool commit) {
     Redraw();
     if (!commit) return;
     if (kind == Drag::Move) {
-        m_editor.Move(m_index, m_to.x - m_from.x, m_to.y - m_from.y);
+        Pt d = m_editor.SnappedMove(m_index, m_to.x - m_from.x, m_to.y - m_from.y);
+        m_editor.Move(m_index, d.x, d.y);
     } else if (kind == Drag::Resize) {
         m_editor.SetRect(m_index, r);
     } else if (r.Width() >= kMinSize && r.Height() >= kMinSize) {
@@ -263,19 +264,14 @@ void EditWindow::EditRules(int index) {
     std::vector<std::wstring> rules = m_editor.Zones()[index].zone.rules;
     if (!AskRules(m_hwnd, m_editor.Zones()[index].zone.name, rules)) return;
 
-    std::vector<std::wstring> taken;
+    std::vector<RuleConflict> taken = m_editor.Conflicts(index, rules);
     std::wstring list;
-    for (const auto& rule : rules)
-        for (size_t k = 0; k < m_editor.Zones().size(); ++k) {
-            const Zone& other = m_editor.Zones()[k].zone;
-            if (int(k) == index || std::find(other.rules.begin(), other.rules.end(), rule) == other.rules.end()) continue;
-            taken.push_back(rule);
-            list += (list.empty() ? L"" : L"\n") + RuleLabel(rule) + L"  -  " + other.name;
-        }
+    for (const RuleConflict& c : taken)
+        list += (list.empty() ? L"" : L"\n") + RuleLabel(c.rule) + L"  -  " + m_editor.Zones()[c.owner].zone.name;
     if (!taken.empty() &&
         MessageBoxW(m_hwnd, Format(S::RulesConflict, {list}).c_str(), L"DesktopOrg", MB_YESNO | MB_ICONQUESTION) != IDYES) {
         rules.erase(std::remove_if(rules.begin(), rules.end(), [&](const std::wstring& r) {
-            return std::find(taken.begin(), taken.end(), r) != taken.end(); }), rules.end());
+            return std::any_of(taken.begin(), taken.end(), [&](const RuleConflict& c) { return c.rule == r; }); }), rules.end());
     }
     m_editor.SetRules(index, rules);
     Redraw();

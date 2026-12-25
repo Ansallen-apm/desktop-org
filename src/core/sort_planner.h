@@ -14,7 +14,11 @@ struct GridMetrics {
     int  cellW = 75, cellH = 100;
     Pt   iconOffset;     // icon image position inside its cell
     bool snap = false;   // desktop "align to grid" is on
-    Pt   snapPhase;      // cell origin modulo cell size, used when snap is on
+};
+
+struct ZoneArea {
+    Box content;    // where icons may go (title excluded)
+    Pt  snapPhase;  // grid origin modulo cell size on the zone's monitor, used when snap is on
 };
 
 struct IconMove { int index; Pt to; };
@@ -35,7 +39,7 @@ Box  IconCell(const GridMetrics& g, Pt iconPos);
 Box  OccupiedArea(const GridMetrics& g, Pt iconPos);
 bool IconInBox(const GridMetrics& g, Pt iconPos, const Box& box);
 
-// contentRects[i] is the usable area of zones[i] (title excluded).
-SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<Box>& contentRects,
+// areas[i] belongs to zones[i].
+SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& areas,
                   const std::vector<IconInfo>& icons, const GridMetrics& grid,
                   const NameLess& nameLess = NaturalLess);

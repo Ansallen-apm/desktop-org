@@ -1,7 +1,9 @@
 // End-to-end check against a real Explorer desktop. It creates desktop files, replaces the settings file
 // and controls the mouse, so it only runs when DESKTOPORG_CI=1.
 //   desktop_check <DesktopOrg.exe> <output directory>
-#include "actions.h"
+#include "app_logic.h"
+#include "backdrop.h"
+#include "desktop_view.h"
 #include "commands.h"
 #include "config_store.h"
 #include "resource.h"
@@ -57,9 +59,9 @@ static void Screenshot(const wchar_t* name) {
     ReleaseDC(nullptr, screen);
 }
 
-static bool Read(DesktopIcons& d) { DesktopView v; return v.Connect() && v.Read(d); }
+static bool Read(DesktopSnapshot& d) { DesktopView v; return v.Connect() && v.Read(d); }
 static IconPositions Positions() {
-    DesktopIcons d;
+    DesktopSnapshot d;
     IconPositions r;
     if (Read(d)) for (auto& i : d.icons) r[i.id] = i.pos;
     return r;
@@ -182,11 +184,11 @@ int Run(int argc, wchar_t** argv) {
     CreateDirectoryW((desk + L"dorg folder").c_str(), nullptr);
     SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
 
-    DesktopIcons d;
+    DesktopSnapshot d;
     bool seen = WaitFor([&] { if (!Read(d)) return false; int n = 0; for (auto& i : d.icons) n += i.name.rfind(L"dorg ", 0) == 0; return n == 10; }, 30000);
     Check(seen, "all new desktop icons are read with real file names (extensions hidden)");
-    std::printf("      icons %d, cell %dx%d, offset %d,%d, snap %d phase %d,%d, auto arrange %d, dpi %d\n", int(d.icons.size()), d.grid.cellW, d.grid.cellH,
-                d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.snap, d.grid.snapPhase.x, d.grid.snapPhase.y, d.autoArrange, DpiAt(PrimaryWorkArea()));
+    std::printf("      icons %d, cell %dx%d, offset %d,%d, snap %d, auto arrange %d, dpi %d\n", int(d.icons.size()), d.grid.cellW, d.grid.cellH,
+                d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.snap, d.autoArrange, DpiAt(PrimaryWorkArea()));
     if (d.autoArrange) { DesktopView v; Check(v.Connect() && v.SetAutoArrange(false), "auto arrange can be turned off"); }
 
     // Zones on the right half; the .log zone has room for one icon only.
@@ -303,7 +305,7 @@ int Run(int argc, wchar_t** argv) {
     Pt grab{zones[0].rect.left + 2 * cw, zones[0].rect.top + 12};
     Check(OpenEdit(app), "edit mode opens");
     Screenshot(L"3-edit");
-    Drag(grab, {grab.x - 2 * cw, grab.y + ch});
+    Drag(grab, {grab.x - 2 * cw - 20, grab.y + ch + 30});
     Screenshot(L"3-edit-dragged");
     Key(VK_ESCAPE);
     Check(WaitFor([] { return !EditWindow(); }, 3000), "Esc leaves edit mode");
@@ -311,7 +313,7 @@ int Run(int argc, wchar_t** argv) {
     Check(Same(sorted, Positions()) && store.Load().zones[0].rect == zones[0].rect, "Esc discards all changes");
 
     Check(OpenEdit(app), "edit mode opens again");
-    Drag(grab, {grab.x - 2 * cw, grab.y + ch});
+    Drag(grab, {grab.x - 2 * cw - 20, grab.y + ch + 30});
     Pt c1{w.left + 2 * cw - 10, w.top + 4 * ch}, c2{c1.x + 2 * cw, c1.y + ch * 26 / 10};
     Drag(c1, c2);
     HWND name = WaitDialog(IDC_PROMPT);
@@ -339,7 +341,8 @@ int Run(int argc, wchar_t** argv) {
           saved.zones[4].rules == std::vector<std::wstring>{L".txt", L".md"}, "new zone is saved with its rules");
     Pt moved{saved.zones[0].rect.left - zones[0].rect.left, saved.zones[0].rect.top - zones[0].rect.top};
     std::printf("      moved %d,%d; zones %d; last has %d rules\n", moved.x, moved.y, int(saved.zones.size()), int(saved.zones.back().rules.size()));
-    Check(Near(moved, {-2 * cw, ch}, 3), "zone moved by the dragged distance");
+    // With "align to grid" on, a zone holding icons moves by whole cells.
+    Check(Near(moved, d.grid.snap ? Pt{-2 * cw, ch} : Pt{-2 * cw - 20, ch + 30}, 3), "zone moved by the dragged distance, snapped to the icon grid");
     IconPositions after = Positions();
     bool followed = true;
     for (const wchar_t* f : {L"dorg A.PDF", L"dorg b2.pdf", L"dorg b10.pdf"}) {
@@ -379,6 +382,29 @@ int Run(int argc, wchar_t** argv) {
 
     PostMessageW(app, WM_COMMAND, CmdExit, 0);
     Check(WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); }), "exit removes everything");
+    // ── fallback placement, used when a future Windows changes the desktop layout ──
+    {
+        const Zone z = zones[1];
+        Box spot{z.rect.left + 8, z.rect.bottom - 24, z.rect.left + 24, z.rect.bottom - 8};
+        auto off = Pixels(spot);
+        Backdrop b;
+        Check(b.Show({z}, false) && b.UsesFallback() && b.IsAlive(), "fallback placement can be created");
+        Pump(1500);
+        Screenshot(L"7-fallback");
+        auto on = Pixels(spot);
+        int changed = 0, restored = 0;
+        for (size_t i = 0; i < on.size(); ++i) changed += Diff(on[i], off[i]) > 4;
+        Check(changed == int(on.size()), "fallback zones are visible on the desktop");
+        wchar_t cls[64] = L"";
+        GetClassNameW(WindowFromPoint(POINT{spot.left, spot.top}), cls, 64);
+        Check(lstrcmpW(cls, L"DesktopOrgZone") != 0, "and let the mouse through");
+        b.Clear();
+        Pump(1000);
+        auto gone = Pixels(spot);
+        for (size_t i = 0; i < gone.size(); ++i) restored += Diff(gone[i], off[i]) <= 2;
+        Check(restored == int(gone.size()), "and disappear again");
+    }
+
     std::printf("\n%d failure(s)\n", g_failed);
     return g_failed ? 1 : 0;
 }

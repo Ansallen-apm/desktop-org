@@ -4,7 +4,6 @@
 #include "config_store.h"
 #include "rules.h"
 #include "screen.h"
-#include "strings.h"
 #include "zone_painter.h"
 
 class StoreTest : public ::testing::Test {
@@ -60,6 +59,25 @@ TEST_F(StoreTest, UpgradesOldFileOnce) {
     EXPECT_EQ(again.status, LoadedConfig::Loaded);
     EXPECT_EQ(again.zones[0].rect, c.zones[0].rect);
 }
+TEST_F(StoreTest, UpgradeKeepsRulesAndScalesToTheScreen) {
+    WriteRaw("[Zones]\r\nCount=1\r\n[Zone0]\r\nName=Work\r\nLeft=96\r\nTop=96\r\nRight=384\r\nBottom=288\r\nColor=5\r\nExtensions=.PDF, .doc\r\n");
+    LoadedConfig c = ConfigStore(path).Load();
+    ASSERT_EQ(c.status, LoadedConfig::Upgraded);
+    EXPECT_FALSE(c.rulesLost);
+    EXPECT_EQ(c.zones[0].rules, (std::vector<std::wstring>{L".pdf", L".doc"}));
+    const int dpi = int(GetDpiForSystem());
+    const Box v = VirtualScreen();
+    EXPECT_EQ(c.zones[0].rect, (Box{v.left + dpi, v.top + dpi, v.left + 4 * dpi, v.top + 3 * dpi}));
+}
+TEST_F(StoreTest, EmptyFileIsCorrupt) {
+    WriteRaw("");
+    EXPECT_EQ(ConfigStore(path).Load().status, LoadedConfig::Corrupt);
+}
+TEST(Store, DefaultPathIsUnderAppData) {
+    std::wstring p = ConfigStore::DefaultPath();
+    EXPECT_NE(p.find(L"\\DesktopOrg\\config.ini"), std::wstring::npos);
+    EXPECT_GT(p.size(), 30u);
+}
 TEST_F(StoreTest, CorruptFileIsBackedUp) {
     WriteRaw("garbage");
     EXPECT_EQ(ConfigStore(path).Load().status, LoadedConfig::Corrupt);
@@ -68,20 +86,36 @@ TEST_F(StoreTest, CorruptFileIsBackedUp) {
 TEST_F(StoreTest, SaveFailureIsReported) {
     EXPECT_FALSE(ConfigStore(dir + L"\\no\\such\\dir\\config.ini").Save({}));
 }
-TEST(Strings, AllTranslated) {
-    for (int i = 0; i < int(S::Count); ++i) {
-        SetChinese(false); EXPECT_GT(wcslen(T(S(i))), 0u);
-        SetChinese(true);  EXPECT_GT(wcslen(T(S(i))), 0u);
-    }
-    EXPECT_EQ(Format(S::SortOverflow, {L"媒體", L"5"}), L"「媒體」尚有 5 個放不下。");
-    SetChinese(false);
-}
 TEST(Screen, OffScreenZoneComesBack) {
     Box v = VirtualScreen(), b{v.right + 5000, v.bottom + 5000, v.right + 5200, v.bottom + 5100}, r = BringOnScreen(b);
     EXPECT_TRUE(v.Contains(r));
     EXPECT_EQ(r.Width(), 200);
     Box w = PrimaryWorkArea(), inside{w.left + 5, w.top + 5, w.left + 100, w.top + 100};
     EXPECT_EQ(BringOnScreen(inside), inside);
+}
+TEST(Screen, WorkAreaAndContentRect) {
+    Box w = PrimaryWorkArea();
+    EXPECT_GT(w.Width(), 0);
+    Box inside{w.left + 10, w.top + 10, w.left + 400, w.top + 300};
+    EXPECT_EQ(WorkAreaOf(inside), w);
+    Box c = ContentRect(inside);
+    EXPECT_TRUE(inside.Contains(c));
+    EXPECT_EQ(c.top - inside.top, TitleHeight(DpiAt(inside)));  // the title strip is kept free of icons
+    EXPECT_LT(c.right, inside.right);
+    EXPECT_EQ(Scale(32, 96), 32);
+    EXPECT_EQ(Scale(32, 144), 48);
+    EXPECT_EQ(TitleHeight(192), 64);
+    EXPECT_GE(DpiAt(w), 96);
+}
+TEST(Screen, ScreenInfoForSorting) {
+    ScreenInfo s = MakeScreenInfo();
+    Box w = PrimaryWorkArea(), z{w.left + 10, w.top + 10, w.left + 400, w.top + 300};
+    EXPECT_EQ(s.contentRect(z), ContentRect(z));
+    EXPECT_EQ(s.workArea(z), w);
+    EXPECT_TRUE(s.nameLess(L"file2.pdf", L"File10.pdf"));   // the order Explorer shows
+    EXPECT_FALSE(s.nameLess(L"File10.pdf", L"file2.pdf"));
+    EXPECT_FALSE(s.nameLess(L"same", L"SAME"));
+    (void)SystemUsesTraditionalChinese();                   // must not crash on any locale
 }
 TEST(Painter, TitleIsReadable) {
     HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);

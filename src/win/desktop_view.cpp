@@ -2,10 +2,10 @@
 #include <exdisp.h>
 #include <shlwapi.h>
 #include <algorithm>
-#include <map>
 
 bool DesktopView::Connect() {
     m_view.Reset();
+    m_pidls.clear();
     m_list = nullptr;
 
     ComPtr<IShellWindows> windows;
@@ -61,10 +61,9 @@ static bool Describe(PCUIDLIST_ABSOLUTE pidl, IconInfo& out) {
     return true;
 }
 
-static int Mod(int v, int m) { v %= m; return v < 0 ? v + m : v; }
-
-bool DesktopView::Read(DesktopIcons& out) const {
-    out = DesktopIcons();
+bool DesktopView::Read(DesktopSnapshot& out) {
+    out = DesktopSnapshot();
+    m_pidls.clear();
     if (!m_view) return false;
 
     POINT spacing{};
@@ -88,7 +87,6 @@ bool DesktopView::Read(DesktopIcons& out) const {
 
     int count = 0;
     if (FAILED(m_view->ItemCount(SVGIO_ALLVIEW, &count))) return false;
-    std::map<int, int> phaseX, phaseY;
     for (int i = 0; i < count; ++i) {
         PITEMID_CHILD raw = nullptr;
         if (FAILED(m_view->Item(i, &raw)) || !raw) continue;  // vanished meanwhile
@@ -102,31 +100,20 @@ bool DesktopView::Read(DesktopIcons& out) const {
             info.id = L"?" + std::to_wstring(i);
         }
         info.pos = {int(p.x + origin.x), int(p.y + origin.y)};
-        Box cell = IconCell(out.grid, info.pos);
-        ++phaseX[Mod(cell.left, out.grid.cellW)];
-        ++phaseY[Mod(cell.top, out.grid.cellH)];
         out.icons.push_back(std::move(info));
-        out.pidls.push_back(std::move(pidl));
+        m_pidls.push_back(std::move(pidl));
     }
-
-    // Explorer does not expose where its snap grid starts; most icons already sit on it.
-    auto common = [](const std::map<int, int>& m) {
-        int best = 0, n = 0;
-        for (auto& e : m) if (e.second > n) { best = e.first; n = e.second; }
-        return best;
-    };
-    out.grid.snapPhase = {common(phaseX), common(phaseY)};
     return true;
 }
 
-bool DesktopView::SetAutoArrange(bool on) const {
+bool DesktopView::SetAutoArrange(bool on) {
     const DWORD want = on ? DWORD(FWF_AUTOARRANGE) : 0;
     if (!m_view || FAILED(m_view->SetCurrentFolderFlags(FWF_AUTOARRANGE, want))) return false;
     DWORD flags = 0;
     return SUCCEEDED(m_view->GetCurrentFolderFlags(&flags)) && (flags & FWF_AUTOARRANGE) == want;
 }
 
-bool DesktopView::Position(const DesktopIcons& d, const std::vector<IconMove>& moves) const {
+bool DesktopView::Position(const std::vector<IconMove>& moves) {
     if (moves.empty()) return true;
     if (!m_view) return false;
     POINT origin{};
@@ -134,7 +121,8 @@ bool DesktopView::Position(const DesktopIcons& d, const std::vector<IconMove>& m
     std::vector<PCUITEMID_CHILD> ids;
     std::vector<POINT> pts;
     for (const IconMove& m : moves) {
-        ids.push_back(reinterpret_cast<PCUITEMID_CHILD>(d.pidls[m.index].get()));
+        if (m.index < 0 || m.index >= static_cast<int>(m_pidls.size())) return false;
+        ids.push_back(reinterpret_cast<PCUITEMID_CHILD>(m_pidls[m.index].get()));
         pts.push_back({m.to.x - origin.x, m.to.y - origin.y});
     }
     return SUCCEEDED(m_view->SelectAndPositionItems(static_cast<UINT>(ids.size()), ids.data(), pts.data(), SVSI_POSITIONITEM));

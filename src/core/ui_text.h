@@ -1,4 +1,4 @@
-// UI text in English and Traditional Chinese.
+// UI text in English and Traditional Chinese. (Not named strings.h: that would hide the system header.)
 #pragma once
 #include <initializer_list>
 #include <string>
@@ -19,6 +19,5 @@ enum class S {
 
 const wchar_t* T(S id);
 void SetChinese(bool on);
-bool SystemUsesTraditionalChinese();
 // Replaces {0}, {1}, ... with the arguments.
 std::wstring Format(S id, std::initializer_list<std::wstring> args);

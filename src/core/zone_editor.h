@@ -9,7 +9,10 @@ struct EditedZone {
     int  original = -1;    // index in the list editing started from, -1 for a new zone
     Pt   moved;            // total distance dragged as a whole (resizing does not count)
     bool rectChanged = false;
+    Pt   moveStep;         // when set, the zone moves in multiples of this (keeps its icons on the desktop grid)
 };
+
+struct RuleConflict { std::wstring rule; int owner; };
 
 class ZoneEditor {
 public:
@@ -24,10 +27,14 @@ public:
     static Box DragCreate(Pt from, Pt to);
     static Box DragResize(const Box& orig, int edges, int dx, int dy, int minSize);
 
+    // The distance a drag of (dx, dy) really moves zone i.
+    Pt   SnappedMove(int i, int dx, int dy) const;
     void Move(int i, int dx, int dy);
     void SetRect(int i, const Box& r);
     int  Add(const Zone& z);
     void Remove(int i);
+    // Rules from the list that another zone owns.
+    std::vector<RuleConflict> Conflicts(int i, const std::vector<std::wstring>& rules) const;
     // Assigns rules to zone i, taking them away from any other zone.
     void SetRules(int i, const std::vector<std::wstring>& rules);
 

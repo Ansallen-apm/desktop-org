@@ -16,14 +16,15 @@ endif()
 
 # Platform-independent logic
 add_library(desktoporg_core STATIC
-    src/core/rules.cpp src/core/sort_planner.cpp src/core/config_format.cpp src/core/zone_editor.cpp)
+    src/core/rules.cpp src/core/sort_planner.cpp src/core/config_format.cpp src/core/zone_editor.cpp
+    src/core/desktop_ops.cpp src/core/app_logic.cpp src/core/ui_text.cpp)
 target_include_directories(desktoporg_core PUBLIC src/core)
 
 if(WIN32)
     enable_language(RC)
     add_library(desktoporg_win STATIC
-        src/win/strings.cpp src/win/desktop_view.cpp src/win/backdrop.cpp src/win/zone_painter.cpp
-        src/win/config_store.cpp src/win/dialogs.cpp src/win/edit_window.cpp src/win/screen.cpp src/win/autostart.cpp src/win/actions.cpp)
+        src/win/desktop_view.cpp src/win/backdrop.cpp src/win/zone_painter.cpp
+        src/win/config_store.cpp src/win/dialogs.cpp src/win/edit_window.cpp src/win/screen.cpp src/win/autostart.cpp)
     target_include_directories(desktoporg_win PUBLIC src/win res)
     target_compile_definitions(desktoporg_win PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
         _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006)
@@ -46,7 +47,8 @@ if(DESKTOPORG_TESTS)
         URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip)
     FetchContent_MakeAvailable(googletest)
 
-    add_executable(core_tests tests/core_tests.cpp)
+    add_executable(core_tests tests/core/test_rules.cpp tests/core/test_config.cpp tests/core/test_planner.cpp
+        tests/core/test_editor.cpp tests/core/test_desktop_ops.cpp tests/core/test_app_logic.cpp)
     target_link_libraries(core_tests PRIVATE desktoporg_core gtest_main)
     add_test(NAME core COMMAND core_tests)
 

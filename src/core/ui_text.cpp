@@ -1,5 +1,4 @@
-#include "strings.h"
-#include "win.h"
+#include "ui_text.h"
 
 static bool g_zh = false;
 
@@ -76,13 +75,6 @@ const wchar_t* T(S id) {
 }
 
 void SetChinese(bool on) { g_zh = on; }
-
-bool SystemUsesTraditionalChinese() {
-    LANGID id = GetUserDefaultUILanguage();
-    if (PRIMARYLANGID(id) != LANG_CHINESE) return false;
-    WORD sub = SUBLANGID(id);
-    return sub == SUBLANG_CHINESE_TRADITIONAL || sub == SUBLANG_CHINESE_HONGKONG || sub == SUBLANG_CHINESE_MACAU;
-}
 
 std::wstring Format(S id, std::initializer_list<std::wstring> args) {
     std::wstring out;

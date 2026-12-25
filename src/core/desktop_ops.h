@@ -1,0 +1,52 @@
+// Sorting, undo and moving icons with their zone, written against an abstract desktop so it can be tested.
+#pragma once
+#include "sort_planner.h"
+#include "zone_editor.h"
+#include <map>
+
+struct DesktopSnapshot {
+    std::vector<IconInfo> icons;
+    GridMetrics           grid;
+    bool                  autoArrange = false;
+};
+
+class IconDesktop {
+public:
+    virtual ~IconDesktop() = default;
+    virtual bool Read(DesktopSnapshot& out) = 0;
+    virtual bool SetAutoArrange(bool on) = 0;
+    // IconMove::index refers to the snapshot of the latest successful Read.
+    virtual bool Position(const std::vector<IconMove>& moves) = 0;
+};
+
+// What the operations need to know about monitors.
+struct ScreenInfo {
+    std::function<Box(const Box& zone)> contentRect;  // area of a zone icons may use
+    std::function<Box(const Box& zone)> workArea;     // work area of the monitor showing the zone
+    NameLess                            nameLess = NaturalLess;
+};
+
+using IconPositions = std::map<std::wstring, Pt>;  // by IconInfo::id
+
+enum class ActionResult { Ok, Failed, AutoArrange, Misplaced };
+
+struct SortReport {
+    int              placed = 0;
+    std::vector<int> overflow;
+    IconPositions    before;  // previous position of every icon that was moved
+};
+
+// Where the desktop's snap grid starts inside a work area, modulo the cell size. Explorer does not
+// expose it: icons already there show it, otherwise the work area's corner is assumed.
+Pt SnapPhase(const DesktopSnapshot& d, const Box& workArea);
+// Topmost zone containing the icon, or -1.
+int ZoneOfIcon(const GridMetrics& g, Pt iconPos, const std::vector<Zone>& zones);
+// Per zone: the distance it should move in steps of, so that its icons stay on the snap grid.
+std::vector<Pt> MoveSteps(const DesktopSnapshot& d, const std::vector<Zone>& zones);
+
+// AutoArrange is returned, with nothing changed, unless disableAutoArrange is set.
+ActionResult SortDesktop(IconDesktop& desk, const std::vector<Zone>& shownZones, const ScreenInfo& screen,
+                         bool disableAutoArrange, SortReport& report);
+ActionResult RestoreIcons(IconDesktop& desk, const IconPositions& positions, int& restored);
+// Moves icons along with zones dragged in edit mode; `shown` is the list editing started from.
+ActionResult MoveIconsWithZones(IconDesktop& desk, const std::vector<Zone>& shown, const ZoneEditor& edited);

@@ -28,7 +28,7 @@ DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設
 在編輯模式中：
 
 - 在空白處拖曳可建立區塊。
-- 拖曳區塊可移動，裡面的圖示會跟著移動；拖曳邊緣可縮放。
+- 拖曳區塊可移動，裡面的圖示會跟著移動；拖曳邊緣可縮放。桌面開啟「將圖示貼齊格線」時，有圖示的區塊會一格一格移動。
 - 按右鍵可編輯規則、名稱、顏色或刪除；雙擊可直接編輯規則。
 - `Enter` 套用並存檔，`Esc` 放棄這次的所有變更。
 
@@ -60,7 +60,7 @@ Run `DesktopOrg.exe`, then right-click its icon in the notification area.
 In edit mode:
 
 - Drag on empty space to add a zone.
-- Drag a zone to move it together with its icons, or drag its edge to resize it.
+- Drag a zone to move it together with its icons, or drag its edge to resize it. With "Align icons to grid" on, a zone that holds icons moves by whole cells.
 - Right-click for rules, name, color and delete; double-click opens the rules.
 - `Enter` applies and saves, `Esc` discards everything.
 
@@ -78,7 +78,9 @@ Icons that do not fit stay where they are and are counted in the result. Setting
 - `src/win`：Windows 介面 / Windows code
 - `tests/desktop_check.cpp`：在真正的桌面上操作程式，會更動桌面檔案，只供 CI 使用 / drives the real desktop, for CI only
 
-規格與設計決策見 [docs/SPEC.md](docs/SPEC.md)。
+- `tests/core`：核心單元測試，Linux 也能執行 / core unit tests, also run on Linux
+
+規格與設計決策見 [docs/SPEC.md](docs/SPEC.md)，實機測試清單見 [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md)。
 
 ## License
 

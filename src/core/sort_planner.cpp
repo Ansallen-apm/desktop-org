@@ -48,10 +48,11 @@ static int AlignUp(int v, int phase, int step) {
     return m == 0 ? v : v + step - m;
 }
 
-static std::vector<Box> FreeCells(const Box& area, const GridMetrics& g, const std::vector<Box>& blocked) {
+static std::vector<Box> FreeCells(const ZoneArea& za, const GridMetrics& g, const std::vector<Box>& blocked) {
     std::vector<Box> cells;
-    int x0 = g.snap ? AlignUp(area.left, g.snapPhase.x, g.cellW) : area.left;
-    int y0 = g.snap ? AlignUp(area.top,  g.snapPhase.y, g.cellH) : area.top;
+    const Box& area = za.content;
+    int x0 = g.snap ? AlignUp(area.left, za.snapPhase.x, g.cellW) : area.left;
+    int y0 = g.snap ? AlignUp(area.top,  za.snapPhase.y, g.cellH) : area.top;
     for (int y = y0; y + g.cellH <= area.bottom; y += g.cellH)
         for (int x = x0; x + g.cellW <= area.right; x += g.cellW) {
             Box c{x, y, x + g.cellW, y + g.cellH};
@@ -61,11 +62,11 @@ static std::vector<Box> FreeCells(const Box& area, const GridMetrics& g, const s
     return cells;
 }
 
-SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<Box>& areas,
+SortPlan PlanSort(const std::vector<Zone>& zones, const std::vector<ZoneArea>& areas,
                   const std::vector<IconInfo>& icons, const GridMetrics& g, const NameLess& nameLess) {
     SortPlan plan;
     plan.overflow.assign(zones.size(), 0);
-    if (g.cellW <= 0 || g.cellH <= 0) return plan;
+    if (g.cellW <= 0 || g.cellH <= 0 || areas.size() != zones.size()) return plan;
 
     const int n = static_cast<int>(icons.size());
     std::vector<std::wstring> ext(n);

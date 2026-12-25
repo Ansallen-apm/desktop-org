@@ -39,6 +39,26 @@ Box ZoneEditor::DragResize(const Box& o, int edges, int dx, int dy, int minSize)
     return r;
 }
 
+static int RoundTo(int v, int step) {
+    if (step <= 0) return v;
+    return (v >= 0 ? v + step / 2 : v - step / 2) / step * step;
+}
+
+Pt ZoneEditor::SnappedMove(int i, int dx, int dy) const {
+    const Pt& s = m_zones[i].moveStep;
+    return {RoundTo(dx, s.x), RoundTo(dy, s.y)};
+}
+
+std::vector<RuleConflict> ZoneEditor::Conflicts(int i, const std::vector<std::wstring>& rules) const {
+    std::vector<RuleConflict> out;
+    for (const auto& rule : rules)
+        for (int k = 0; k < static_cast<int>(m_zones.size()); ++k) {
+            const auto& r = m_zones[k].zone.rules;
+            if (k != i && std::find(r.begin(), r.end(), rule) != r.end()) { out.push_back({rule, k}); break; }
+        }
+    return out;
+}
+
 void ZoneEditor::Move(int i, int dx, int dy) {
     if (dx == 0 && dy == 0) return;
     EditedZone& e = m_zones[i];

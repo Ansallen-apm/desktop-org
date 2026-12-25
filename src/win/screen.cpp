@@ -20,6 +20,14 @@ int DpiAt(const Box& b) {
     return static_cast<int>(x);
 }
 
+Box WorkAreaOf(const Box& b) {
+    RECT r = ToRect(b);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi)) return PrimaryWorkArea();
+    return ToBox(mi.rcWork);
+}
+
 int Scale(int v, int dpi) { return MulDiv(v, dpi, 96); }
 
 Box BringOnScreen(const Box& b) {
@@ -44,4 +52,24 @@ int TitleHeight(int dpi) { return Scale(32, dpi); }
 Box ContentRect(const Box& z) {
     int dpi = DpiAt(z), pad = Scale(4, dpi);
     return {z.left + pad, z.top + TitleHeight(dpi), z.right - pad, z.bottom - pad};
+}
+
+static bool NameLessWindows(const std::wstring& a, const std::wstring& b) {
+    return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS,
+                           a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+}
+
+ScreenInfo MakeScreenInfo() {
+    ScreenInfo s;
+    s.contentRect = [](const Box& z) { return ContentRect(z); };
+    s.workArea = [](const Box& z) { return WorkAreaOf(z); };
+    s.nameLess = NameLessWindows;
+    return s;
+}
+
+bool SystemUsesTraditionalChinese() {
+    LANGID id = GetUserDefaultUILanguage();
+    if (PRIMARYLANGID(id) != LANG_CHINESE) return false;
+    WORD sub = SUBLANGID(id);
+    return sub == SUBLANG_CHINESE_TRADITIONAL || sub == SUBLANG_CHINESE_HONGKONG || sub == SUBLANG_CHINESE_MACAU;
 }

@@ -1,13 +1,14 @@
-#include "actions.h"
+#include "app_logic.h"
 #include "autostart.h"
 #include "backdrop.h"
 #include "commands.h"
 #include "config_store.h"
+#include "desktop_view.h"
 #include "edit_window.h"
 #include "resource.h"
 #include "rules.h"
 #include "screen.h"
-#include "strings.h"
+#include "ui_text.h"
 #include <shellapi.h>
 
 namespace {
@@ -26,9 +27,10 @@ private:
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
 
     void LoadConfig();
-    std::vector<Zone> DefaultZones() const;
     void AddTray();
     void Notify(const std::wstring& text, DWORD icon = NIIF_INFO);
+    void Notify(const Summary& s);
+    void OnEnvironmentChanged();
     void Warn(const std::wstring& text) { MessageBoxW(m_hwnd, text.c_str(), L"DesktopOrg", MB_ICONWARNING | MB_SETFOREGROUND); }
     void ShowMenu();
     void Execute(int cmd);
@@ -44,6 +46,9 @@ private:
     Backdrop m_backdrop;
     IconPositions m_undo;
     bool m_visible = true, m_editing = false, m_busy = false, m_fallbackTold = false;
+    int  m_fallbackChecks = 0;
+    Box  m_shownVirtual, m_shownWork;  // screen layout the zones were last drawn for
+    int  m_shownDpi = 0;
 };
 
 int App::Run(HINSTANCE inst) {
@@ -75,27 +80,11 @@ int App::Run(HINSTANCE inst) {
     return 0;
 }
 
-std::vector<Zone> App::DefaultZones() const {
-    // On the right: Windows puts new icons on the left.
-    Box w = PrimaryWorkArea();
-    int dpi = DpiAt(w), width = Scale(340, dpi), height = Scale(300, dpi), gap = Scale(24, dpi);
-    Zone docs, media;
-    docs.rect = {w.right - gap - width, w.top + gap, w.right - gap, w.top + gap + height};
-    docs.name = T(S::DefaultDocs);
-    docs.color = RGB(50, 100, 150);
-    docs.rules = ParseRules(L".pdf, .doc, .docx, .xls, .xlsx, .ppt, .pptx, .txt");
-    media = docs;
-    media.rect = docs.rect.Offset(0, height + gap);
-    media.name = T(S::DefaultMedia);
-    media.color = RGB(150, 100, 50);
-    media.rules = ParseRules(L".jpg, .jpeg, .png, .gif, .mp4, .mp3");
-    return {docs, media};
-}
-
 void App::LoadConfig() {
     LoadedConfig c = m_store.Load();
     m_zones = c.zones;
-    if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt) m_zones = DefaultZones();
+    if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt)
+        m_zones = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
     if (c.status == LoadedConfig::Corrupt) Warn(Format(S::ConfigCorrupt, {c.backup}));
     if (c.status == LoadedConfig::Upgraded) {
         if (c.rulesLost) Warn(T(S::ConfigRulesLost));
@@ -128,7 +117,15 @@ void App::Notify(const std::wstring& text, DWORD icon) {
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
+void App::Notify(const Summary& s) {
+    if (s.text.empty()) return;
+    Notify(s.text, s.level == Level::Error ? NIIF_ERROR : s.level == Level::Warning ? NIIF_WARNING : NIIF_INFO);
+}
+
 void App::RefreshBackdrop() {
+    m_shownVirtual = VirtualScreen();
+    m_shownWork = PrimaryWorkArea();
+    m_shownDpi = DpiAt(m_shownWork);
     if (!m_visible || m_editing) { m_backdrop.Clear(); return; }
     bool ok = m_backdrop.Show(BringOnScreen(m_zones));
     // Not while Explorer is still starting; the watch timer tries again.
@@ -138,38 +135,36 @@ void App::RefreshBackdrop() {
     }
 }
 
+// Settings change messages are frequent; redraw only when the screen layout really differs.
+void App::OnEnvironmentChanged() {
+    Box work = PrimaryWorkArea();
+    if (m_shownDpi == DpiAt(work) && m_shownVirtual == VirtualScreen() && m_shownWork == work && m_backdrop.IsAlive()) return;
+    RefreshBackdrop();
+}
+
 void App::Sort() {
     std::vector<Zone> zones = BringOnScreen(m_zones);
+    const ScreenInfo screen = MakeScreenInfo();
+    DesktopView view;
+    view.Connect();  // a failed connection shows up as a failed read
     SortReport r;
-    ActionResult res = SortDesktop(zones, false, r);
+    ActionResult res = SortDesktop(view, zones, screen, false, r);
     if (res == ActionResult::AutoArrange) {
         if (MessageBoxW(m_hwnd, T(S::AutoArrangeAsk), L"DesktopOrg", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) != IDYES) return;
-        res = SortDesktop(zones, true, r);
+        res = SortDesktop(view, zones, screen, true, r);
     }
     if (!r.before.empty()) m_undo = r.before;  // also after a partial failure
-    if (res == ActionResult::Failed) { Notify(T(S::SortFailed), NIIF_ERROR); return; }
-
-    std::wstring text;
-    bool overflow = false;
-    for (size_t i = 0; i < r.overflow.size(); ++i)
-        if (r.overflow[i] > 0) {
-            overflow = true;
-            text += L"\n" + Format(S::SortOverflow, {zones[i].name, std::to_wstring(r.overflow[i])});
-        }
-    if (r.placed == 0 && !overflow) { Notify(T(S::SortNothing)); return; }
-    if (res == ActionResult::Misplaced) text += std::wstring(L"\n") + T(S::SortPartial);
-    Notify(Format(S::SortDone, {std::to_wstring(r.placed)}) + text, text.empty() ? NIIF_INFO : NIIF_WARNING);
+    Notify(SortSummary(res, r, zones));
 }
 
 void App::Undo() {
     if (m_undo.empty()) return;
+    DesktopView view;
+    view.Connect();
     int n = 0;
-    ActionResult r = RestoreIcons(m_undo, n);
-    if (r == ActionResult::Failed || r == ActionResult::AutoArrange) { Notify(T(S::UndoFailed), NIIF_ERROR); return; }
-    m_undo.clear();
-    std::wstring text = Format(S::UndoDone, {std::to_wstring(n)});
-    if (r == ActionResult::Misplaced) text += std::wstring(L"\n") + T(S::SortPartial);
-    Notify(text);
+    ActionResult r = RestoreIcons(view, m_undo, n);
+    if (r == ActionResult::Ok || r == ActionResult::Misplaced) m_undo.clear();
+    Notify(UndoSummary(r, n));
 }
 
 void App::Edit() {
@@ -177,16 +172,22 @@ void App::Edit() {
     m_backdrop.Clear();
     std::vector<Zone> shown = BringOnScreen(m_zones);
     ZoneEditor editor(shown);
+    DesktopView view;
+    DesktopSnapshot desk;
+    if (view.Connect() && view.Read(desk)) {
+        // With "align to grid" on, a zone holding icons moves by whole cells so they keep their places in it.
+        std::vector<Pt> steps = MoveSteps(desk, shown);
+        for (size_t i = 0; i < steps.size(); ++i) editor.Zones()[i].moveStep = steps[i];
+    }
     bool apply = RunEditMode(editor);
     m_editing = false;
     if (apply) {
         m_zones = editor.Result(m_zones);
         m_visible = true;
         if (!m_store.Save(m_zones)) Warn(Format(S::SaveFailed, {m_store.Path()}));
-        ActionResult r = MoveIconsWithZones(shown, editor);
-        if (r == ActionResult::AutoArrange) Notify(T(S::MoveSkipped), NIIF_WARNING);
-        else if (r == ActionResult::Failed) Notify(T(S::MoveFailed), NIIF_ERROR);
-        else if (r == ActionResult::Misplaced) Notify(T(S::SortPartial), NIIF_WARNING);
+        DesktopView mover;
+        mover.Connect();
+        Notify(MoveSummary(MoveIconsWithZones(mover, shown, editor)));
     }
     if (IsWindow(m_hwnd)) RefreshBackdrop();
 }
@@ -239,6 +240,7 @@ LRESULT CALLBACK App::Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == m_taskbarCreated && msg != 0) {  // Explorer restarted
         AddTray();
+        m_shownDpi = 0;  // forces a redraw
         SetTimer(m_hwnd, TimerRefresh, 1000, nullptr);
         return 0;
     }
@@ -251,8 +253,13 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_HOTKEY: Execute(wp == HotkeyToggle ? CmdToggle : CmdEdit); return 0;
     case WM_COMMAND: Execute(LOWORD(wp)); return 0;
     case WM_TIMER:
-        if (wp == TimerRefresh) { KillTimer(m_hwnd, TimerRefresh); RefreshBackdrop(); }
-        else if (wp == TimerWatch && m_visible && !m_editing && !m_backdrop.IsAlive()) RefreshBackdrop();
+        if (wp == TimerRefresh) { KillTimer(m_hwnd, TimerRefresh); OnEnvironmentChanged(); }
+        else if (wp == TimerWatch && m_visible && !m_editing && !m_busy) {
+            if (!m_backdrop.IsAlive()) RefreshBackdrop();
+            // Started before Explorer was ready: move behind the icons once that is possible.
+            else if (m_backdrop.UsesFallback() && m_fallbackChecks < 40 && (++m_fallbackChecks, m_backdrop.CanLeaveFallback()))
+                RefreshBackdrop();
+        }
         return 0;
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:

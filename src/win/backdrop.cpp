@@ -11,6 +11,7 @@ struct ZonePart { COLORREF color; std::wstring title; int dpi; bool isTitle; };
 struct DesktopHost {
     HWND parent = nullptr;    // window that hosts our zones, null = not found
     HWND iconView = nullptr;  // SHELLDLL_DefView
+    HWND owner = nullptr;     // top-level window holding the icons
     HWND above = HWND_TOP;    // sibling the zones go directly below
 };
 
@@ -34,6 +35,7 @@ static DesktopHost FindHost() {
     EnumWindows(FindIconHost, reinterpret_cast<LPARAM>(&host));
     if (!host) return r;
     r.iconView = FindWindowExW(host, nullptr, L"SHELLDLL_DefView", nullptr);
+    r.owner = host;
 
     if (GetWindowLongPtrW(progman, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) {
         // Windows 11 24H2 and later: icons and wallpaper are layered siblings inside Progman.
@@ -90,22 +92,24 @@ static HWND CreatePart(const Box& r, const ZonePart& part, const DesktopHost& ho
         MapWindowPoints(nullptr, host.parent, &pos, 1);
     }
     HWND hwnd = CreateWindowExW(ex, part.isTitle ? kTitleClass : kBodyClass, L"", style, pos.x, pos.y, r.Width(), r.Height(),
-                                host.parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+                                host.parent ? host.parent : host.owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd) return nullptr;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(new ZonePart(part)));
     if (!SetLayeredWindowAttributes(hwnd, 0, part.isTitle ? kTitleAlpha : kBodyAlpha, LWA_ALPHA)) {
         DestroyWindow(hwnd);
         return nullptr;
     }
-    SetWindowPos(hwnd, host.parent ? host.above : HWND_BOTTOM, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // Fallback: owned by the desktop, so it stays above the icons and below every application window.
+    HWND after = host.parent ? host.above : host.owner ? GetWindow(host.owner, GW_HWNDPREV) : HWND_BOTTOM;
+    SetWindowPos(hwnd, after ? after : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     return hwnd;
 }
 
-bool Backdrop::Show(const std::vector<Zone>& zones) {
+bool Backdrop::Show(const std::vector<Zone>& zones, bool behindIcons) {
     Clear();
     if (!RegisterZoneClasses()) return false;
     DesktopHost host = FindHost();
+    if (!behindIcons) host.parent = nullptr;
     for (int pass = 0; pass < 2; ++pass) {
         m_fallback = !host.parent;
         m_parent = host.parent;
@@ -127,7 +131,7 @@ bool Backdrop::Show(const std::vector<Zone>& zones) {
         if (ok) return true;
         Clear();
         if (!host.parent) return false;
-        host = DesktopHost{nullptr, host.iconView, HWND_TOP};
+        host.parent = nullptr;
     }
     return false;
 }
@@ -144,3 +148,5 @@ bool Backdrop::IsAlive() const {
     for (HWND w : m_windows) if (!IsWindow(w)) return false;
     return true;
 }
+
+bool Backdrop::CanLeaveFallback() const { return m_fallback && FindHost().parent != nullptr; }
