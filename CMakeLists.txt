@@ -27,7 +27,7 @@ if(WIN32)
         src/win/config_store.cpp src/win/dialogs.cpp src/win/edit_window.cpp src/win/screen.cpp src/win/autostart.cpp)
     target_include_directories(desktoporg_win PUBLIC src/win res)
     target_compile_definitions(desktoporg_win PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
-        _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006)
+        _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A000006 DESKTOPORG_VERSION="${PROJECT_VERSION}")
     target_link_libraries(desktoporg_win PUBLIC desktoporg_core
         user32 gdi32 shell32 shlwapi ole32 oleaut32 uuid comctl32 comdlg32 advapi32 shcore)
 

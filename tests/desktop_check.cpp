@@ -772,6 +772,23 @@ int Run(int argc, wchar_t** argv) {
     Check(WaitFor([] { return ZoneWindows().empty(); }, 5000), "double-clicking the tray icon hides the zones");
     PostMessageW(app, kTrayMessage, 0, WM_LBUTTONDBLCLK);
     Check(WaitFor([] { return ZoneWindows().size() == 5; }, 5000), "and shows them again");
+    {   // diagnostic info goes to the clipboard
+        if (OpenClipboard(nullptr)) { EmptyClipboard(); CloseClipboard(); }
+        PostMessageW(app, WM_COMMAND, CmdDiagnostics, 0);
+        std::wstring text;
+        WaitFor([&] {
+            if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(nullptr)) return false;
+            if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+                if (const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(h))) { text = p; GlobalUnlock(h); }
+            }
+            CloseClipboard();
+            return !text.empty();
+        }, 5000);
+        std::printf("%ls", text.c_str());
+        Check(text.find(L"DesktopOrg 2.") == 0 && text.find(L"Monitor 1:") != std::wstring::npos && text.find(L" icons, align to grid") != std::wstring::npos &&
+              text.find(L"Zone 2:") != std::wstring::npos && text.find(L"dorg") == std::wstring::npos, "diagnostic info is copied, without file names");
+        Pump(500);
+    }
     Mouse(0, w.left + w.Width() / 3, w.top + w.Height() / 2);
     PostMessageW(app, kTrayMessage, 0, WM_RBUTTONUP);
     HWND trayMenu = WaitMenu();

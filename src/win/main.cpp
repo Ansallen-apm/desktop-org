@@ -17,6 +17,8 @@ const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_ALREADY = WM_APP + 2;  // sent by a second instance
 enum { TimerWatch = 1, TimerRefresh = 2, TimerTrim = 3 };
 enum { HotkeyToggle = 1, HotkeyEdit = 2 };
+#define WIDE2(x) L##x
+#define WIDE(x) WIDE2(x)
 
 class App {
 public:
@@ -38,10 +40,12 @@ private:
     void Sort();
     void Undo();
     void Edit();
+    void CopyDiagnostics();
 
     HWND m_hwnd = nullptr;
     UINT m_taskbarCreated = 0;
     ConfigStore m_store{ConfigStore::DefaultPath()};
+    LoadedConfig::Status m_configStatus = LoadedConfig::Missing;
     std::vector<Zone> m_zones;  // positions as saved; use BringOnScreen(m_zones) for display
     Backdrop m_backdrop;
     IconPositions m_undo;
@@ -86,6 +90,7 @@ int App::Run(HINSTANCE inst) {
 void App::LoadConfig() {
     LoadedConfig c = m_store.Load();
     m_zones = c.zones;
+    m_configStatus = c.status;
     if (c.status == LoadedConfig::Missing || c.status == LoadedConfig::Corrupt || c.status == LoadedConfig::Unreadable)
         m_zones = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
     if (c.status == LoadedConfig::Corrupt) Warn(Format(S::ConfigCorrupt, {c.backup}));
@@ -106,7 +111,7 @@ void App::AddTray() {
     n.uCallbackMessage = WM_TRAY;
     n.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON,
                                             GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
-    lstrcpynW(n.szTip, L"DesktopOrg", ARRAYSIZE(n.szTip));
+    lstrcpynW(n.szTip, L"DesktopOrg " WIDE(DESKTOPORG_VERSION), ARRAYSIZE(n.szTip));
     if (!Shell_NotifyIconW(NIM_ADD, &n)) Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 
@@ -194,6 +199,49 @@ void App::Edit() {
     if (IsWindow(m_hwnd)) RefreshBackdrop();
 }
 
+void App::CopyDiagnostics() {
+    Diagnostics d;
+    d.version = WIDE(DESKTOPORG_VERSION);
+    // The version API lies to programs without a matching manifest entry; this one does not.
+    struct { ULONG size, major, minor, build, platform; WCHAR sp[128]; } os{};
+    os.size = sizeof(os);
+    using Fn = LONG (WINAPI*)(void*);
+    if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+        if (Fn get = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))) get(&os);
+    d.windows = std::to_wstring(os.major) + L"." + std::to_wstring(os.minor) + L" build " + std::to_wstring(os.build);
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"?";
+    GetUserDefaultLocaleName(locale, ARRAYSIZE(locale));
+    d.language = locale;
+    static const wchar_t* const kStatus[] = {L"none yet", L"loaded", L"upgraded from v1", L"was damaged", L"could not be read"};
+    d.config = kStatus[m_configStatus];
+    d.monitors = ScreenLayout();
+    d.desktopRead = m_desktop.Connect() && m_desktop.Read(d.desktop);
+    d.listDpi = m_desktop.ListWindow() ? static_cast<int>(GetDpiForWindow(m_desktop.ListWindow())) : 0;
+    for (IconInfo& i : d.desktop.icons) { i.id.clear(); i.name.clear(); }  // positions only
+    d.zones = m_zones;
+    d.visible = m_visible;
+    d.behindIcons = !m_backdrop.UsesFallback();
+    d.autostart = IsAutostartOn();
+    const std::wstring text = DiagnosticsText(d);
+
+    bool copied = false;
+    if (OpenClipboard(m_hwnd)) {
+        EmptyClipboard();
+        const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+        if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+            if (void* p = GlobalLock(mem)) {
+                memcpy(p, text.c_str(), bytes);
+                GlobalUnlock(mem);
+                copied = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+            }
+            if (!copied) GlobalFree(mem);
+        }
+        CloseClipboard();
+    }
+    if (copied) Notify(T(S::DiagnosticsCopied));
+    else MessageBoxW(m_hwnd, text.c_str(), L"DesktopOrg", MB_ICONINFORMATION | MB_SETFOREGROUND);  // Ctrl+C copies a message box
+}
+
 void App::Execute(int cmd) {
     if (cmd == CmdExit) { DestroyWindow(m_hwnd); return; }
     // Calls into Explorer and message boxes pump messages, so a second command can arrive meanwhile.
@@ -205,6 +253,7 @@ void App::Execute(int cmd) {
     case CmdEdit: Edit(); break;
     case CmdToggle: m_visible = !m_visible; RefreshBackdrop(); break;
     case CmdAutostart: if (!SetAutostart(!IsAutostartOn())) Warn(T(S::AutostartFailed)); break;
+    case CmdDiagnostics: CopyDiagnostics(); break;
     }
     m_busy = false;
     if (IsWindow(m_hwnd)) SetTimer(m_hwnd, TimerTrim, 5000, nullptr);
@@ -220,6 +269,7 @@ void App::ShowMenu() {
     AppendMenuW(m, MF_STRING | idle, CmdToggle, T(m_visible ? S::MenuHide : S::MenuShow));
     AppendMenuW(m, MF_STRING | idle | (IsAutostartOn() ? MF_CHECKED : 0), CmdAutostart, T(S::MenuAutostart));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | idle, CmdDiagnostics, T(S::MenuDiagnostics));
     AppendMenuW(m, MF_STRING, CmdExit, T(S::MenuExit));
     POINT p;
     GetCursorPos(&p);

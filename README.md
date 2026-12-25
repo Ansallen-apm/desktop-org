@@ -19,6 +19,14 @@ DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設
 - **不干擾桌面**：區塊在圖示後方，框選、拖放和右鍵選單照常運作。
 - **本機執行**：不連網，也不需要系統管理員權限。
 
+### 下載與安裝
+
+1. 到 [Releases](../../releases) 下載 `DesktopOrg-<版本>-win-x64.zip` 並解壓縮到任意資料夾。需要 64 位元的 Windows 10 或 11。
+2. 執行 `DesktopOrg.exe`。不需要安裝，也不需要系統管理員權限。
+3. 程式沒有數位簽章，第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」；選「其他資訊」>「仍要執行」。可用壓縮檔旁的 `.sha256` 檔核對下載內容。
+
+**移除**：在選單取消「開機自動啟動」並結束程式，然後刪除 `DesktopOrg.exe` 與 `%APPDATA%\DesktopOrg` 資料夾。程式不會留下其他東西；桌面圖示維持在最後的位置。
+
 ### 使用方式
 
 執行 `DesktopOrg.exe` 後，在工作列通知區域的圖示上按右鍵。
@@ -41,6 +49,18 @@ DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設
 
 介面語言跟隨 Windows 的顯示語言（繁體中文或英文）。若要指定，可設定環境變數 `DESKTOPORG_LANG` 為 `zh-TW` 或 `en`。
 
+### 遇到問題時
+
+| 狀況 | 處理方式 |
+|---|---|
+| 歸類後圖示位置不對 | 選「復原上次歸類」即可還原 |
+| 出現「自動排列圖示已開啟」的詢問 | 開啟自動排列時 Windows 不允許指定圖示位置；選「是」會關閉它再歸類 |
+| 區塊蓋在圖示上而不是在後方 | 通常是 Explorer 還在啟動，數秒後會自動修正；持續發生請回報 |
+| 快捷鍵沒有反應 | 可能被其他程式占用，請改用選單 |
+| 區塊不見了 | 雙擊通知區域圖示，或按 `Ctrl+Shift+D` |
+
+回報問題時，請在選單選「複製診斷資訊」，把內容貼到 [Issues](../../issues)。內容只有 Windows 版本、螢幕配置、圖示格線與區塊位置，不含檔案名稱與區塊名稱。
+
 ## English
 
 DesktopOrg shows translucent zones behind your Windows desktop icons and arranges the icons into them by your rules. It only moves icons on the desktop; files are never moved, renamed or deleted.
@@ -52,6 +72,14 @@ DesktopOrg shows translucent zones behind your Windows desktop icons and arrange
 - **Undo**: put icons back where they were before the last sort.
 - **Out of the way**: zones sit behind the icons, so selecting, dragging and right-clicking work as usual.
 - **Local**: no network access and no administrator rights.
+
+### Download and install
+
+1. Download `DesktopOrg-<version>-win-x64.zip` from [Releases](../../releases) and unzip it anywhere. Requires 64-bit Windows 10 or 11.
+2. Run `DesktopOrg.exe`. There is no installer and no administrator rights are needed.
+3. The program is not code-signed, so Windows may show "Windows protected your PC" the first time; choose "More info" > "Run anyway". The `.sha256` file next to the zip lets you verify the download.
+
+**Uninstall**: turn off "Start with Windows" in the menu, exit, then delete `DesktopOrg.exe` and the `%APPDATA%\DesktopOrg` folder. Nothing else is left behind; icons stay where they last were.
 
 ### Usage
 
@@ -74,6 +102,18 @@ In edit mode:
 Icons that do not fit stay where they are and are counted in the result. Settings are stored in `%APPDATA%\DesktopOrg\config.ini`.
 
 The interface follows the Windows display language (Traditional Chinese or English). To choose, set the environment variable `DESKTOPORG_LANG` to `zh-TW` or `en`.
+
+### Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| Icons ended up in the wrong place | "Undo last sort" puts them back |
+| Asked about "Auto arrange icons" | Windows does not allow placing icons while it is on; "Yes" turns it off and sorts |
+| Zones cover the icons instead of sitting behind them | Usually Explorer is still starting and it corrects itself within seconds; please report it if it stays |
+| A hotkey does nothing | Another program may own it; use the menu |
+| Zones disappeared | Double-click the notification icon or press `Ctrl+Shift+D` |
+
+When reporting a problem, choose "Copy diagnostic info" in the menu and paste it into [Issues](../../issues). It holds the Windows version, monitor layout, icon grid and zone positions, and no file or zone names.
 
 ## 效能 / Performance
 

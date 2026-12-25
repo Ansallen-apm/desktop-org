@@ -9,6 +9,7 @@ static const struct { const wchar_t *en, *zh; } kText[] = {
     {L"&Hide zones\tCtrl+Shift+D", L"隱藏區塊(&H)\tCtrl+Shift+D"},
     {L"S&how zones\tCtrl+Shift+D", L"顯示區塊(&H)\tCtrl+Shift+D"},
     {L"Start with &Windows", L"開機自動啟動(&W)"},
+    {L"Copy &diagnostic info", L"複製診斷資訊(&D)"},
     {L"E&xit", L"結束(&X)"},
 
     {L"Re&name...", L"重新命名(&N)..."},
@@ -65,6 +66,8 @@ static const struct { const wchar_t *en, *zh; } kText[] = {
     {L"Zones could not be placed behind the icons, so they are shown over them.", L"無法將區塊放在圖示後方，已改為顯示在圖示上方。"},
     {L"Could not change the startup setting.", L"無法變更開機啟動設定。"},
     {L"DesktopOrg could not start.", L"DesktopOrg 無法啟動。"},
+    {L"Diagnostic info copied. Paste it into your problem report. It contains no file or zone names.",
+     L"已複製診斷資訊，請貼到問題回報中。內容不含檔案名稱與區塊名稱。"},
 
     {L"Documents", L"文件"},
     {L"Media", L"媒體"},

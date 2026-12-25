@@ -4,7 +4,7 @@
 #include <string>
 
 enum class S {
-    MenuSort, MenuUndo, MenuEdit, MenuHide, MenuShow, MenuAutostart, MenuExit,
+    MenuSort, MenuUndo, MenuEdit, MenuHide, MenuShow, MenuAutostart, MenuDiagnostics, MenuExit,
     ZoneRename, ZoneColor, ZoneRules, ZoneDelete,
     EditHint, Done, Cancel, Ok,
     NameTitle, NamePrompt, NewZone,
@@ -12,7 +12,7 @@ enum class S {
     SortDone, SortNothing, SortOverflow, SortFailed, SortPartial, AutoArrangeAsk,
     UndoDone, UndoFailed, MoveSkipped, MoveFailed,
     SaveFailed, ConfigCorrupt, ConfigUnreadable, ConfigPartial, ConfigUpgraded, ConfigRulesLost,
-    AlreadyRunning, HotkeyBusy, BackdropFallback, AutostartFailed, StartFailed,
+    AlreadyRunning, HotkeyBusy, BackdropFallback, AutostartFailed, StartFailed, DiagnosticsCopied,
     DefaultDocs, DefaultMedia, FolderWord, ShortcutWord,
     Count
 };

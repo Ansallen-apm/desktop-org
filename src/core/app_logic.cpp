@@ -46,3 +46,36 @@ std::vector<Zone> MakeDefaultZones(const Box& w, int dpi) {
     media.rules = ParseRules(L".jpg, .jpeg, .png, .gif, .mp4, .mp3");
     return {docs, media};
 }
+
+std::wstring DiagnosticsText(const Diagnostics& d) {
+    auto n = [](int v) { return std::to_wstring(v); };
+    auto box = [&](const Box& b) { return n(b.left) + L"," + n(b.top) + L" " + n(b.Width()) + L"x" + n(b.Height()); };
+    auto grid = [&](const GridMetrics& g) {
+        return L"cell " + n(g.cellW) + L"x" + n(g.cellH) + L", icon at " + n(g.iconOffset.x) + L"," + n(g.iconOffset.y);
+    };
+    std::wstring t = L"DesktopOrg " + d.version + L"\r\nWindows " + d.windows + L", language " + d.language +
+                     L"\r\nSettings: " + d.config + L", start with Windows " + (d.autostart ? L"on" : L"off") +
+                     L"\r\nZones: " + (d.visible ? (d.behindIcons ? L"behind the icons" : L"OVER the icons (fallback)") : L"hidden");
+    for (size_t k = 0; k + 8 < d.monitors.size(); k += 9) {
+        const int* m = &d.monitors[k];
+        t += L"\r\nMonitor " + n(int(k / 9) + 1) + L": " + box({m[0], m[1], m[2], m[3]}) + L", work area " + box({m[4], m[5], m[6], m[7]}) +
+             L", " + n(m[8] * 100 / 96) + L"%";
+    }
+    if (!d.desktopRead) {
+        t += L"\r\nDesktop: could NOT be read";
+    } else {
+        t += L"\r\nDesktop: " + n(int(d.desktop.icons.size())) + L" icons, align to grid " + (d.desktop.grid.snap ? L"on" : L"off") +
+             L", auto arrange " + (d.desktop.autoArrange ? L"on" : L"off") + L", window claims " + n(d.listDpi * 100 / 96) + L"%" +
+             L"\r\n  grid: " + grid(d.desktop.grid);
+        for (const GridPart& p : d.desktop.monitors)
+            t += L"\r\n  grid at " + box(p.area) + L": " + grid(p.grid) + (p.exact ? L"" : L" (estimated)");
+    }
+    for (size_t z = 0; z < d.zones.size(); ++z) {
+        int inside = 0;
+        if (d.desktopRead)
+            for (const IconInfo& i : d.desktop.icons) inside += ZoneOfIcon(GridOf(d.desktop, i.pos), i.pos, d.zones) == int(z);
+        t += L"\r\nZone " + n(int(z) + 1) + L": " + box(d.zones[z].rect) + L", " + n(int(d.zones[z].rules.size())) + L" rules, " +
+             n(inside) + L" icons";
+    }
+    return t + L"\r\n";
+}

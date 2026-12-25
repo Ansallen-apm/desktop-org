@@ -120,3 +120,37 @@ TEST_F(Text, DefaultZonesOnASmallOrOffsetScreen) {
     EXPECT_GE(z[0].rect.Width(), 60);   // never smaller than the editor's minimum
     EXPECT_GE(z[0].rect.Height(), 60);
 }
+
+TEST(DiagnosticsText, DescribesTheMachineWithoutNames) {
+    Diagnostics d;
+    d.version = L"9.8.7";
+    d.windows = L"10.0 build 26100";
+    d.language = L"zh-TW";
+    d.config = L"loaded";
+    d.monitors = {0, 0, 1920, 1080, 0, 0, 1920, 1040, 96, 1920, 0, 3840, 1080, 1920, 0, 3840, 1040, 144};
+    d.desktopRead = true;
+    d.desktop.grid = Grid();
+    d.desktop.grid.snap = true;
+    GridPart part;
+    part.area = {1920, 0, 3840, 1080};
+    part.grid = Grid();
+    part.grid.cellW = 120;
+    part.exact = false;
+    d.desktop.monitors = {part};
+    d.desktop.icons = {Icon(L"secret plan.pdf", {416, 2}), Icon(L"other.txt", {16, 2})};
+    d.listDpi = 96;
+    d.zones = {MakeZone({400, 0, 660, 300}, L".pdf, .txt", L"Private zone")};
+    d.behindIcons = false;
+    const std::wstring t = DiagnosticsText(d);
+    for (const wchar_t* expected : {L"DesktopOrg 9.8.7", L"Windows 10.0 build 26100, language zh-TW", L"OVER the icons",
+                                    L"Monitor 2: 1920,0 1920x1080, work area 1920,0 1920x1040, 150%", L"Desktop: 2 icons, align to grid on",
+                                    L"grid: cell 80x100, icon at 16,2", L"cell 120x100, icon at 16,2 (estimated)",
+                                    L"Zone 1: 400,0 260x300, 2 rules, 1 icons"})
+        EXPECT_NE(t.find(expected), std::wstring::npos) << std::string(expected, expected + wcslen(expected)) << "\n" << std::string(t.begin(), t.end());
+    EXPECT_EQ(t.find(L"secret"), std::wstring::npos);
+    EXPECT_EQ(t.find(L"Private"), std::wstring::npos);
+    EXPECT_EQ(t.find(L".pdf"), std::wstring::npos);
+
+    Diagnostics none;
+    EXPECT_NE(DiagnosticsText(none).find(L"could NOT be read"), std::wstring::npos);
+}

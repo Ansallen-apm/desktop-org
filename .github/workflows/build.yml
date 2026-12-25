@@ -105,8 +105,14 @@ jobs:
           name: screenshots-${{ matrix.os }}
           path: shots
           if-no-files-found: ignore
+      - name: Pack
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: tools\package.ps1 -Exe build\Release\DesktopOrg.exe -Out dist
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'windows-2022'
         with:
           name: DesktopOrg
-          path: build/Release/DesktopOrg.exe
+          path: |
+            dist/*.zip
+            dist/*.sha256
