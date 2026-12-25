@@ -1158,6 +1158,45 @@ int Run(int argc, wchar_t** argv) {
             DWORD pid = 0;
             GetWindowThreadProcessId(app3, &pid);
             if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                auto cpu = [&] {
+                    FILETIME c, e, k, u;
+                    GetProcessTimes(proc, &c, &e, &k, &u);
+                    return double(((ULONGLONG(k.dwHighDateTime) << 32) | k.dwLowDateTime) + ((ULONGLONG(u.dwHighDateTime) << 32) | u.dwLowDateTime)) / 10000.0;
+                };
+                double before = cpu();
+                Pump(30000);
+                std::printf("PERF  idle with zones shown: %.1f ms of CPU in 30 s\n", cpu() - before);
+                // edit mode: opening it, then a long drag of a zone with many mouse positions
+                before = cpu();
+                const DWORD tick = GetTickCount();
+                PostMessageW(app3, WM_COMMAND, CmdEdit, 0);
+                bool open = WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); });
+                std::printf("PERF  edit mode: on screen after about %lu ms, %.1f ms of CPU\n", GetTickCount() - tick, cpu() - before);
+                if (open) {
+                    Pump(500);
+                    const Box z = big[1].rect;
+                    Pt from{z.left + z.Width() / 2, z.top + 12};
+                    before = cpu();
+                    Mouse(0, from.x, from.y);
+                    Mouse(MOUSEEVENTF_LEFTDOWN, from.x, from.y);
+                    const int steps = 200;
+                    for (int k = 1; k <= steps; ++k) {
+                        INPUT in{};
+                        in.type = INPUT_MOUSE;
+                        in.mi.dx = LONG((from.x - 300 + 600 * ((k % 50) / 50.0)) * 65535 / (GetSystemMetrics(SM_CXSCREEN) - 1));
+                        in.mi.dy = LONG((from.y + 100 + (k % 7)) * 65535 / (GetSystemMetrics(SM_CYSCREEN) - 1));
+                        in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+                        SendInput(1, &in, sizeof(in));
+                        Pump(10);
+                    }
+                    Mouse(MOUSEEVENTF_LEFTUP, from.x, from.y + 100);
+                    std::printf("PERF  edit mode: dragging a zone through %d positions used %.1f ms of CPU (%.2f ms each)\n", steps, cpu() - before,
+                                (cpu() - before) / steps);
+                    SetForegroundWindow(EditWindow());
+                    Key(VK_ESCAPE);
+                    WaitFor([] { return !EditWindow(); }, 3000);
+                    Pump(1000);
+                }
                 FILETIME created, exited, kernel, user, nowTime;
                 GetProcessTimes(proc, &created, &exited, &kernel, &user);
                 GetSystemTimeAsFileTime(&nowTime);
@@ -1182,43 +1221,90 @@ int Run(int argc, wchar_t** argv) {
                 std::printf("PERF  %s: %.1f ms\n", what, double(b.QuadPart - a.QuadPart) * 1000 / freq.QuadPart / times);
             };
             const ScreenInfo screen = MakeScreenInfo();
-            std::vector<Zone> bench{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() - 40, L"Bench", RGB(40, 70, 110), L".bench, .pdf, .jpg, .txt")};
+            // one zone over most of the screen that takes the .bench files; .other files stay where they are
+            std::vector<Zone> bench{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() - 40, L"Bench", RGB(40, 70, 110), L".bench")};
+            auto show = [](const char* what, const DesktopView::Profile& p) {
+                std::printf("PERF    %s: %d read(s) of %d icons: list %.1f + locate %.1f + describe %.1f (%d new) + grid %.1f ms; "
+                            "position %d icons %.1f ms\n", what, p.reads, p.reads ? p.items / p.reads : 0, p.enumerate, p.locate, p.describe,
+                            p.described, p.grid, p.positioned, p.position);
+            };
             auto measure = [&](const char* label) {
                 Read(d);
                 std::printf("PERF  %s: %d icons\n", label, int(d.icons.size()));
                 timeIt("  connect to the desktop", 5, [] { DesktopView v; v.Connect(); });
-                timeIt("  read all icons, new connection", 5, [] { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s); });
-                { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s); timeIt("  read all icons again, same connection", 5, [&] { v.Read(s); }); }
-                // scatter, then a complete sort as the program does it
+                { DesktopView v; DesktopSnapshot s; DesktopView::Profile p; v.profile = &p; v.Connect();
+                  timeIt("  first read", 1, [&] { v.Read(s); });
+                  show("first read", p);
+                  p = {};
+                  timeIt("  read again", 5, [&] { v.Read(s); });
+                  p.enumerate /= 5; p.locate /= 5; p.describe /= 5; p.grid /= 5; p.items /= 5; p.reads = 1;
+                  show("read again", p);
+                }
+                // scatter the test icons below the zone, then a complete sort as the program does it
                 { DesktopView v; DesktopSnapshot s; v.Connect(); v.Read(s);
                   std::vector<IconMove> out;
                   int k = 0;
                   for (size_t i = 0; i < s.icons.size(); ++i)
-                      if (s.icons[i].name.rfind(L"dorg ", 0) == 0 || s.icons[i].name.rfind(L"bench ", 0) == 0)
-                          out.push_back({int(i), Pt{w.left + s.grid.iconOffset.x + (k % 20) * 7, w.bottom - s.grid.cellH - (k++ / 20) * 5}});
+                      if (s.icons[i].name.rfind(L"bench ", 0) == 0)
+                          out.push_back({int(i), Pt{w.left + s.grid.iconOffset.x, w.top + 2 + s.grid.cellH * (1 + k++ % 8)}});
                   v.Position(out);
                   Pump(2000);
                 }
-                timeIt("  sort everything", 1, [&] { DesktopView v; SortReport r; v.Connect(); SortDesktop(v, bench, screen, false, r); std::printf("PERF    placed %d\n", r.placed); });
-                Pump(1500);
-                timeIt("  sort again, nothing to move", 3, [&] { DesktopView v; SortReport r; v.Connect(); SortDesktop(v, bench, screen, false, r); });
+                { DesktopView v; DesktopView::Profile p; v.profile = &p; SortReport r; v.Connect();
+                  timeIt("  sort everything", 1, [&] { SortDesktop(v, bench, screen, false, r); });
+                  std::printf("PERF    placed %d, moved %d\n", r.placed, int(r.before.size()));
+                  show("sort everything", p);
+                  Pump(1500);
+                  p = {};
+                  timeIt("  sort again, nothing to move", 1, [&] { SortDesktop(v, bench, screen, false, r); });
+                  show("sort again", p);
+                  p = {};
+                  int n = 0;
+                  timeIt("  undo", 1, [&] { RestoreIcons(v, r.before, n); });
+                  show("undo", p);
+                  Pump(1500);
+                }
             };
             measure("a small desktop");
             const int extra = 300;
-            for (int k = 0; k < extra; ++k) {
+            auto benchName = [&](int k) {
                 wchar_t name[64];
-                swprintf(name, 64, L"bench %03d.bench", k);
-                CloseHandle(CreateFileW((desk + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
-            }
+                swprintf(name, 64, k < extra / 2 ? L"bench %03d.bench" : L"bench %03d.other", k);
+                return desk + name;
+            };
+            for (int k = 0; k < extra; ++k) CloseHandle(CreateFileW(benchName(k).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
             SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
             const size_t had = d.icons.size();
-            if (WaitFor([&] { return Read(d) && d.icons.size() >= had + extra; }, 60000)) measure("a crowded desktop");
-            else std::printf("SKIP  the extra icons did not appear (%d of %d)\n", int(d.icons.size() - had), extra);
-            for (int k = 0; k < extra; ++k) {
-                wchar_t name[64];
-                swprintf(name, 64, L"bench %03d.bench", k);
-                DeleteFileW((desk + name).c_str());
+            if (WaitFor([&] { return Read(d) && d.icons.size() >= had + extra; }, 60000)) {
+                measure("a crowded desktop");
+                // the zone windows themselves
+                for (int count : {2, 20}) {
+                    std::vector<Zone> many;
+                    for (int k = 0; k < count; ++k) many.push_back(zone(w.left + 100 + (k % 5) * 300, w.top + 20 + (k / 5) * 220, 280, 200, L"Z", RGB(40, 70, 110), L""));
+                    Backdrop b;
+                    LARGE_INTEGER freq, t0, t1, t2;
+                    QueryPerformanceFrequency(&freq);
+                    QueryPerformanceCounter(&t0);
+                    b.Show(many);
+                    QueryPerformanceCounter(&t1);
+                    Pump(300);
+                    bool alive = true;
+                    QueryPerformanceCounter(&t1);
+                    for (int k = 0; k < 100; ++k) alive &= b.IsAlive() && !b.CanLeaveFallback();
+                    QueryPerformanceCounter(&t2);
+                    LARGE_INTEGER t3, t4;
+                    QueryPerformanceCounter(&t3);
+                    b.Show(many);
+                    QueryPerformanceCounter(&t4);
+                    std::printf("PERF  %d zone windows: show again %.1f ms, the 3-second check %.3f ms each%s\n", count,
+                                double(t4.QuadPart - t3.QuadPart) * 1000 / freq.QuadPart, double(t2.QuadPart - t1.QuadPart) * 10 / freq.QuadPart,
+                                alive ? "" : " (not alive?)");
+                    (void)t0;
+                }
+            } else {
+                std::printf("SKIP  the extra icons did not appear (%d of %d)\n", int(d.icons.size() - had), extra);
             }
+            for (int k = 0; k < extra; ++k) DeleteFileW(benchName(k).c_str());
             SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, desk.c_str(), nullptr);
             Check(WaitFor([&] { return Read(d) && d.icons.size() <= had; }, 60000), "the extra icons are gone again");
         }

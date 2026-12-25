@@ -21,6 +21,9 @@ public:
     bool SetAutoArrange(bool on) override;
     bool Position(const std::vector<IconMove>& moves) override;
     HWND ListWindow() const { return m_list; }
+    // Where the time of Read and Position goes, in milliseconds, added up while set. For measurements only.
+    struct Profile { double enumerate = 0, locate = 0, describe = 0, grid = 0, position = 0; int items = 0, described = 0, reads = 0, positioned = 0; };
+    Profile* profile = nullptr;
     IFolderView2* View() const { return m_view.p; }
 
 private:

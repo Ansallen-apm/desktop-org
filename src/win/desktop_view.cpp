@@ -4,6 +4,25 @@
 #include <shlwapi.h>
 #include <algorithm>
 
+namespace {
+// Adds the time since the previous mark to one field of the profile, when there is one.
+class Stopwatch {
+public:
+    explicit Stopwatch(DesktopView::Profile* p) : m_profile(p) { if (p) QueryPerformanceCounter(&m_last); }
+    void Mark(double DesktopView::Profile::* field) {
+        if (!m_profile) return;
+        LARGE_INTEGER now, freq;
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&freq);
+        m_profile->*field += double(now.QuadPart - m_last.QuadPart) * 1000 / freq.QuadPart;
+        m_last = now;
+    }
+private:
+    DesktopView::Profile* m_profile;
+    LARGE_INTEGER m_last{};
+};
+}
+
 void DesktopView::Disconnect() {
     m_view.Reset();
     m_pidls.clear();
@@ -72,6 +91,7 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     out = DesktopSnapshot();
     m_pidls.clear();
     if (!m_view || !m_list) return false;
+    Stopwatch watch(profile);
 
     POINT spacing{};
     if (FAILED(m_view->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0) return false;
@@ -111,12 +131,15 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         }
     }
 
+    watch.Mark(&Profile::enumerate);
     std::map<std::string, IconInfo> known;
     int unknown = 0;
     for (PidlPtr& pidl : items) {
         const PCUITEMID_CHILD raw = reinterpret_cast<PCUITEMID_CHILD>(pidl.get());
         POINT p{};
-        if (FAILED(m_view->GetItemPosition(raw, &p))) continue;  // vanished meanwhile
+        const bool located = SUCCEEDED(m_view->GetItemPosition(raw, &p));
+        watch.Mark(&Profile::locate);
+        if (!located) continue;  // vanished meanwhile
         // Desktop children are relative to the root of the shell namespace, so this is an absolute ID list.
         const PCUIDLIST_ABSOLUTE absolute = reinterpret_cast<PCUIDLIST_ABSOLUTE>(pidl.get());
         const std::string key(reinterpret_cast<const char*>(pidl.get()), ILGetSize(absolute));
@@ -124,15 +147,20 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         auto seen = m_known.find(key);
         if (seen != m_known.end()) {
             info = seen->second;
-        } else if (!Describe(absolute, info)) {
-            info.kind = ItemKind::System;  // unknown: never moved, still an obstacle
-            info.id = L"?" + std::to_wstring(unknown++);
+        } else {
+            if (!Describe(absolute, info)) {
+                info.kind = ItemKind::System;  // unknown: never moved, still an obstacle
+                info.id = L"?" + std::to_wstring(unknown++);
+            }
+            if (profile) ++profile->described;
         }
         if (info.id[0] != L'?') known[key] = info;
         info.pos = {int(p.x + origin.x), int(p.y + origin.y)};
         out.icons.push_back(std::move(info));
         m_pidls.push_back(std::move(pidl));
+        watch.Mark(&Profile::describe);
     }
+    if (profile) { profile->items += static_cast<int>(out.icons.size()); ++profile->reads; }
     if (out.icons.empty() && !items.empty()) return false;  // none could be located: Explorer is not answering
     m_known.swap(known);  // forgets icons that are gone
 
@@ -176,6 +204,7 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         part.grid = measure(part.area, layout[k + 8], part.exact);
         out.monitors.push_back(part);
     }
+    watch.Mark(&Profile::grid);
     return true;
 }
 
@@ -198,5 +227,9 @@ bool DesktopView::Position(const std::vector<IconMove>& moves) {
         ids.push_back(reinterpret_cast<PCUITEMID_CHILD>(m_pidls[m.index].get()));
         pts.push_back({m.to.x - origin.x, m.to.y - origin.y});
     }
-    return SUCCEEDED(m_view->SelectAndPositionItems(static_cast<UINT>(ids.size()), ids.data(), pts.data(), SVSI_POSITIONITEM));
+    Stopwatch watch(profile);
+    const bool ok = SUCCEEDED(m_view->SelectAndPositionItems(static_cast<UINT>(ids.size()), ids.data(), pts.data(), SVSI_POSITIONITEM));
+    watch.Mark(&Profile::position);
+    if (profile) profile->positioned += static_cast<int>(ids.size());
+    return ok;
 }
