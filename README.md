@@ -84,10 +84,10 @@ The interface follows the Windows display language (Traditional Chinese or Engli
 | 啟動到區塊顯示 | 約 0.11–0.14 秒 |
 | 閒置時記憶體（working set） | 約 8–9 MB |
 | 閒置時 CPU | 幾乎為 0（整段約 3 分鐘的測試，含所有操作，共用 0.3–0.5 秒） |
-| 歸類 15 個圖示 | 約 15–20 毫秒 |
-| 歸類 300 個圖示 | 約 60–85 毫秒 |
+| 歸類 15 個圖示 | 約 10–20 毫秒 |
+| 歸類 300 個圖示 | 約 30–85 毫秒 |
 
-Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.11–0.14 s from launch to zones on screen, 8–9 MB working set and practically no CPU while idle, 15–20 ms to sort 15 icons and 60–85 ms to sort 300.
+Measured on GitHub Actions Windows Server 2022/2025 runners: about 0.11–0.14 s from launch to zones on screen, 8–9 MB working set and practically no CPU while idle, 10–20 ms to sort 15 icons and 30–85 ms to sort 300.
 
 ## 編譯 / Build
 
