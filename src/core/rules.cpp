@@ -5,8 +5,19 @@
 const wchar_t* const kFolderRule   = L"<folder>";
 const wchar_t* const kShortcutRule = L"<shortcut>";
 
+// The C library only folds ASCII without a locale; file names also use accented Latin, Greek and Cyrillic.
+static wchar_t LowerChar(wchar_t c) {
+    if (c < 0x80) return (c >= L'A' && c <= L'Z') ? wchar_t(c + 32) : c;
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) || (c >= 0x410 && c <= 0x42F)) return wchar_t(c + 32);
+    if (c >= 0x400 && c <= 0x40F) return wchar_t(c + 80);
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return (c & 1) ? c : wchar_t(c + 1);  // pairs: even is upper
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? wchar_t(c + 1) : c;  // pairs: odd is upper
+    if (c == 0x178) return 0xFF;
+    return c;
+}
+
 std::wstring ToLower(std::wstring s) {
-    for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+    for (wchar_t& c : s) c = LowerChar(c);
     return s;
 }
 

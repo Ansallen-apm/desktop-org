@@ -91,3 +91,14 @@ TEST(Rules, NoFolderOrShortcutRule) {
     EXPECT_EQ(FindTargetZone(z, ItemKind::Folder, L"dir"), -1);
     EXPECT_EQ(FindTargetZone(z, ItemKind::File, L"a.lnk"), -1);
 }
+
+TEST(Rules, CaseIsFoldedBeyondAscii) {
+    EXPECT_EQ(ToLower(L"ABC.\u00C4\u00D6\u00DC"), L"abc.\u00E4\u00F6\u00FC");   // German
+    EXPECT_EQ(ToLower(L"\u00D7\u00DF\u00F7"), L"\u00D7\u00DF\u00F7");             // signs and sharp s stay
+    EXPECT_EQ(ToLower(L"\u0141\u015A\u017B\u0178"), L"\u0142\u015B\u017C\u00FF"); // Polish, Y with diaeresis
+    EXPECT_EQ(ToLower(L"\u0391\u03A9"), L"\u03B1\u03C9");                         // Greek
+    EXPECT_EQ(ToLower(L"\u0410\u042F\u0401"), L"\u0430\u044F\u0451");           // Cyrillic
+    EXPECT_EQ(ToLower(L"\u5831\u50F9.PDF"), L"\u5831\u50F9.pdf");                 // Chinese is untouched
+    std::vector<Zone> z{MakeZone({0, 0, 10, 10}, {L".\u00E4b"})};
+    EXPECT_EQ(FindTargetZone(z, ItemKind::File, L"x.\u00C4B"), 0);
+}

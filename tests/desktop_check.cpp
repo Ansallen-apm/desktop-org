@@ -246,6 +246,224 @@ static void WriteFileRaw(const std::wstring& path, const char* text) {
     CloseHandle(f);
 }
 
+static Zone NewZone(const Box& r, const wchar_t* name, COLORREF color, const wchar_t* rules) {
+    Zone z; z.rect = r; z.name = name; z.color = color; z.rules = ParseRules(rules); return z;
+}
+static HWND Launch(const wchar_t* exe) {
+    ShellExecuteW(nullptr, L"open", exe, nullptr, nullptr, SW_SHOWNORMAL);
+    HWND h = nullptr;
+    WaitFor([&] { return (h = FindWindowW(kMainClass, nullptr)) != nullptr; });
+    return h;
+}
+static bool Quit(HWND app) {
+    PostMessageW(app, WM_COMMAND, CmdExit, 0);
+    bool gone = WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); });
+    Pump(2000);  // the window is gone a moment before the process, which still counts as "already running"
+    return gone;
+}
+// Height of the title strip a zone is drawn with: its body window starts where the strip ends. -1 if not shown.
+static int ShownTitle(const Box& zone) {
+    for (HWND h : ZoneWindows()) {
+        RECT r;
+        GetWindowRect(h, &r);
+        if (r.left == zone.left && r.right == zone.right && r.bottom == zone.bottom) return r.top - zone.top;
+    }
+    return -1;
+}
+static bool MoveIcons(const std::map<std::wstring, Pt>& to) {  // by file name
+    DesktopView v;
+    DesktopSnapshot d;
+    if (!v.Connect() || !v.Read(d)) return false;
+    std::vector<IconMove> moves;
+    for (size_t i = 0; i < d.icons.size(); ++i) {
+        auto it = to.find(d.icons[i].name);
+        if (it != to.end()) moves.push_back({int(i), it->second});
+    }
+    bool ok = moves.size() == to.size() && v.Position(moves);
+    Pump(1500);
+    return ok;
+}
+static Pt IconAt(const wchar_t* name) {
+    DesktopSnapshot d;
+    Read(d);
+    for (const IconInfo& i : d.icons) if (i.name == name) return i.pos;
+    return {INT_MIN, INT_MIN};
+}
+
+// ── a second monitor: placed right, left and above, scaled differently, unplugged ──
+struct SecondMonitor {
+    std::wstring device;
+    bool Find() {
+        DISPLAY_DEVICEW dd{};
+        dd.cb = sizeof(dd);
+        for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &dd, 0); ++i)
+            if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) { device = dd.DeviceName; return true; }
+        return false;
+    }
+    bool Set(int x, int y, int width, int height) const {  // 0 x 0 detaches it
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+        dm.dmPosition.x = x;
+        dm.dmPosition.y = y;
+        dm.dmPelsWidth = width;
+        dm.dmPelsHeight = height;
+        LONG a = ChangeDisplaySettingsExW(device.c_str(), &dm, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
+        LONG b = ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
+        Pump(7000);
+        if (a != DISP_CHANGE_SUCCESSFUL || b != DISP_CHANGE_SUCCESSFUL) std::printf("      display change returned %ld, %ld\n", a, b);
+        return a == DISP_CHANGE_SUCCESSFUL && b == DISP_CHANGE_SUCCESSFUL;
+    }
+    Box Work() const {
+        Box found{};
+        struct Ctx { const std::wstring* name; Box* out; } ctx{&device, &found};
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
+            auto* c = reinterpret_cast<Ctx*>(p);
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(m, &mi) && *c->name == mi.szDevice) *c->out = {mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom};
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&ctx));
+        return found;
+    }
+    // Scaling of this monitor alone, in steps above the recommended one (what Settings > Display does).
+    bool SetScaleStep(int step) const {
+        UINT32 paths = 0, modes = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS) return false;
+        std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
+        std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr) != ERROR_SUCCESS) return false;
+        for (UINT32 i = 0; i < paths; ++i) {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+            name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(name), path[i].sourceInfo.adapterId, path[i].sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || device != name.viewGdiDeviceName) continue;
+            struct { DISPLAYCONFIG_DEVICE_INFO_HEADER header; INT32 min, current, max; } get{};
+            get.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-3), sizeof(get), path[i].sourceInfo.adapterId, path[i].sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&get.header) != ERROR_SUCCESS) return false;
+            struct { DISPLAYCONFIG_DEVICE_INFO_HEADER header; INT32 step; } set{};
+            set.header = {static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(-4), sizeof(set), path[i].sourceInfo.adapterId, path[i].sourceInfo.id};
+            set.step = std::min(step, get.max);
+            std::printf("      monitor scaling steps %d..%d, now %d, setting %d\n", get.min, get.max, get.current, set.step);
+            bool ok = DisplayConfigSetDeviceInfo(&set.header) == ERROR_SUCCESS;
+            Pump(8000);
+            return ok;
+        }
+        return false;
+    }
+};
+
+static void Monitors(const wchar_t* exe) {
+    SecondMonitor second;
+    if (GetSystemMetrics(SM_CMONITORS) < 2 || !second.Find()) { std::printf("SKIP  no second monitor on this machine\n"); return; }
+    ConfigStore store(ConfigStore::DefaultPath());
+    const int W = 1920, H = 1080;
+    const struct { const char* name; int x, y; } layouts[] = {{"right of", W, 0}, {"left of", -W, 0}, {"above", 0, -H}};
+    std::vector<Zone> zones;
+    HWND app = nullptr;
+    auto sort = [&] { PostMessageW(app, WM_COMMAND, CmdSort, 0); Pump(3500); };
+    auto makeZones = [&](const Box& pw, const Box& sw, int cw) {
+        return std::vector<Zone>{NewZone({pw.left + 2 * cw, pw.top + 10, pw.left + 12 * cw, pw.top + pw.Height() / 2}, L"Primary \x4E3B", RGB(40, 70, 110), L".pdf, .jpg"),
+                                 NewZone({sw.left + 2 * cw, sw.top + 10, sw.left + 12 * cw, sw.top + sw.Height() / 2}, L"Second \x526F", RGB(110, 80, 50),
+                                         L".txt, .log, <folder>, <shortcut>")};
+    };
+    for (const auto& layout : layouts) {
+        const std::string tag = std::string(" with the second monitor ") + layout.name + " the primary";
+        if (!second.Set(layout.x, layout.y, W, H)) { std::printf("SKIP  the second monitor could not be moved\n"); return; }
+        const Box pw = PrimaryWorkArea(), sw = second.Work(), v = VirtualScreen();
+        std::printf("      primary work %d,%d-%d,%d; second %d,%d-%d,%d; virtual %d,%d-%d,%d\n", pw.left, pw.top, pw.right, pw.bottom,
+                    sw.left, sw.top, sw.right, sw.bottom, v.left, v.top, v.right, v.bottom);
+        if (sw.Width() <= 0) { Check(false, ("the second monitor is found" + tag).c_str()); return; }
+        DesktopSnapshot d;
+        Read(d);
+        zones = makeZones(pw, sw, d.grid.cellW);
+        store.Save(zones);
+        app = Launch(exe);
+        Check(WaitFor([] { return ZoneWindows().size() == 2; }), ("zones are shown" + tag).c_str());
+        Check(ShownTitle(zones[0].rect) == TitleHeight(DpiAt(zones[0].rect)) && ShownTitle(zones[1].rect) == TitleHeight(DpiAt(zones[1].rect)),
+              ("each zone is drawn exactly where it was set" + tag).c_str());
+        sort();
+        // Where Explorer's snap grid starts on the second monitor: assumed to be the corner of its work area.
+        Read(d);
+        int minX = INT_MAX, minY = INT_MAX;
+        for (const IconInfo& i : d.icons)
+            if (sw.Contains(IconCell(d.grid, i.pos))) { minX = std::min(minX, i.pos.x - sw.left); minY = std::min(minY, i.pos.y - sw.top); }
+        if (minX != INT_MAX)
+            std::printf("      grid on the second monitor starts at %d,%d of a %dx%d cell; assumed %d,%d\n", minX % d.grid.cellW, minY % d.grid.cellH,
+                        d.grid.cellW, d.grid.cellH, d.grid.iconOffset.x, d.grid.iconOffset.y);
+        CheckSorted(zones, ("sorting is correct on both monitors" + tag).c_str(), 10, sort);
+        Screenshot((std::wstring(L"monitor-") + (layout.x > 0 ? L"right" : layout.x < 0 ? L"left" : L"above")).c_str());
+
+        if (layout.x < 0) {  // drag the zone, with its icons, from the second monitor to the primary one
+            Check(OpenEdit(app), "edit mode opens across both monitors");
+            Screenshot(L"monitor-left-edit");
+            const Box z = zones[1].rect;
+            Pt from{z.left + z.Width() / 2, z.top + 12}, to{pw.left + pw.Width() / 2 + 300, pw.top + pw.Height() / 2 + 60};
+            Drag(from, to);
+            Pump(300);
+            SetForegroundWindow(EditWindow());
+            Key(VK_RETURN);
+            Check(WaitFor([] { return !EditWindow(); }, 3000), "Enter applies");
+            Pump(3000);
+            LoadedConfig saved = store.Load();
+            bool moved = saved.zones.size() == 2 && pw.Intersects(saved.zones[1].rect) && !second.Work().Intersects(saved.zones[1].rect);
+            if (saved.zones.size() == 2)
+                std::printf("      zone moved from %d,%d to %d,%d\n", z.left, z.top, saved.zones[1].rect.left, saved.zones[1].rect.top);
+            Check(moved, "a zone can be dragged to the other monitor");
+            if (moved) {
+                WaitFor([] { return ZoneWindows().size() == 2; });
+                CheckSorted(saved.zones, "its icons came along and kept their places", 10, sort);
+                Screenshot(L"monitor-zone-dragged");
+            }
+        }
+        Check(Quit(app), "exit");
+    }
+
+    // different scaling on each monitor, changed while the program runs
+    if (second.Set(W, 0, W, H)) {
+        const Box pw = PrimaryWorkArea();
+        Box sw = second.Work();
+        DesktopSnapshot d;
+        Read(d);
+        zones = makeZones(pw, sw, d.grid.cellW);
+        store.Save(zones);
+        app = Launch(exe);
+        WaitFor([] { return ZoneWindows().size() == 2; });
+        sort();
+        if (second.SetScaleStep(2) && DpiAt(zones[1].rect) != 96) {
+            const int dpi = DpiAt(zones[1].rect);
+            std::printf("      second monitor now at dpi %d, primary at %d\n", dpi, DpiAt(pw));
+            Check(DpiAt(pw) == 96, "only the second monitor was rescaled");
+            Check(WaitFor([&] { return ShownTitle(zones[1].rect) == TitleHeight(dpi) && ShownTitle(zones[0].rect) == TitleHeight(96); }, 20000),
+                  "zone titles follow each monitor's own scaling");
+            sort();
+            CheckSorted(zones, "sorting is correct with different scaling per monitor", 10, sort);
+            Screenshot(L"monitor-mixed-scaling");
+            second.SetScaleStep(0);
+        } else {
+            std::printf("SKIP  per-monitor scaling could not be changed on this machine\n");
+        }
+
+        // unplug and plug back in
+        Read(d);
+        if (second.Set(0, 0, 0, 0) && GetSystemMetrics(SM_CMONITORS) == 1) {
+            const Box only = VirtualScreen();
+            bool shown = WaitFor([&] {
+                auto ws = ZoneWindows();
+                if (ws.size() != 2) return false;
+                for (HWND h : ws) { RECT r; GetWindowRect(h, &r); if (!only.Intersects({r.left, r.top, r.right, r.bottom})) return false; }
+                return true;
+            }, 20000);
+            Check(shown, "zones of an unplugged monitor move onto the remaining one");
+            Screenshot(L"monitor-unplugged");
+            Check(second.Set(W, 0, W, H), "second monitor plugged back in");
+            Check(WaitFor([&] { return ShownTitle(zones[1].rect) > 0; }, 20000), "and its zone returns to where it was");
+        } else {
+            std::printf("SKIP  the second monitor could not be detached\n");
+        }
+        Check(Quit(app), "exit");
+    }
+}
+
 static void CheckZonesShown(size_t count, const char* what) {
     WaitFor([&] { return ZoneWindows().size() == count; });
     auto w = ZoneWindows();
@@ -290,6 +508,12 @@ int Run(int argc, wchar_t** argv) {
     std::printf("      icons %d, cell %dx%d, offset %d,%d, snap %d, auto arrange %d, dpi %d\n", int(d.icons.size()), d.grid.cellW, d.grid.cellH,
                 d.grid.iconOffset.x, d.grid.iconOffset.y, d.grid.snap, d.autoArrange, DpiAt(PrimaryWorkArea()));
     if (d.autoArrange) { DesktopView v; Check(v.Connect() && v.SetAutoArrange(false), "auto arrange can be turned off"); }
+
+    if (argc > 3) {  // only the checks that need a second monitor
+        Monitors(argv[1]);
+        std::printf("\n%d failure(s)\n", g_failed);
+        return g_failed ? 1 : 0;
+    }
 
     // Zones on the right half; the .log zone has room for one icon only.
     Box w = PrimaryWorkArea();
@@ -682,16 +906,140 @@ int Run(int argc, wchar_t** argv) {
         std::vector<Zone> big{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() / 2 - 20, L"Documents \x6587\x4EF6", RGB(40, 70, 110), L".pdf, .jpg, .txt"),
                               zone(w.left + 2 * cw, w.top + w.Height() / 2, w.Width() - 3 * cw, w.Height() / 2 - 10, L"Other", RGB(110, 80, 50), L".log, <folder>, <shortcut>")};
         store.Save(big);
+        // A hotkey another program owns: the program still starts, and the other hotkey works.
+        RegisterHotKey(nullptr, 77, MOD_CONTROL | MOD_SHIFT, 'D');
         HWND app3 = launch();
+        Check(WaitFor([] { return ZoneWindows().size() == 2; }), "starts although a hotkey is taken");
+        Chord('E');
+        Check(WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); }, 5000), "and the other hotkey works");
+        Pump(500);
+        SetForegroundWindow(EditWindow());
+        Key(VK_ESCAPE);
+        WaitFor([] { return !EditWindow(); }, 3000);
+        UnregisterHotKey(nullptr, 77);
         WaitFor([] { return ZoneWindows().size() == 2; });
         auto sort3 = [&] { PostMessageW(app3, WM_COMMAND, CmdSort, 0); Pump(3500); };
+
+        // ── undo after icons were moved by hand ──
+        sort3();
+        Read(d);
+        {
+            Box work = PrimaryWorkArea();
+            int minX = INT_MAX, minY = INT_MAX;
+            for (const IconInfo& i : d.icons) { minX = std::min(minX, i.pos.x - work.left); minY = std::min(minY, i.pos.y - work.top); }
+            // the last column is right of both zones
+            const int col = work.left + minX % d.grid.cellW + ((work.Width() - d.grid.cellW) / d.grid.cellW) * d.grid.cellW, row = work.top + minY % d.grid.cellH;
+            const Pt spot[] = {{col, row}, {col, row + d.grid.cellH}, {col, row + 2 * d.grid.cellH}};
+            Check(MoveIcons({{L"dorg A.PDF", spot[0]}, {L"dorg note.txt", spot[1]}}), "icons can be placed by the test");
+            Check(Near(IconAt(L"dorg A.PDF"), spot[0]) && Near(IconAt(L"dorg note.txt"), spot[1]), "and stay where they were put");
+            sort3();
+            Check(!Near(IconAt(L"dorg A.PDF"), spot[0]) && !Near(IconAt(L"dorg note.txt"), spot[1]), "sorting moves them into the zone");
+            MoveIcons({{L"dorg A.PDF", spot[2]}});
+            PostMessageW(app3, WM_COMMAND, CmdUndo, 0);
+            Pump(3000);
+            Check(Near(IconAt(L"dorg A.PDF"), spot[0]) && Near(IconAt(L"dorg note.txt"), spot[1]),
+                  "undo returns sorted icons to where they were, also one moved by hand since");
+
+            // ── "Show desktop icons" turned off ──
+            DesktopView v;
+            v.Connect();
+            HWND list = v.ListWindow(), defView = GetParent(list);
+            const UINT kToggleIcons = 0x7402;
+            SendMessageW(defView, WM_COMMAND, kToggleIcons, 0);
+            Pump(2000);
+            bool hidden = !IsWindowVisible(list);
+            std::printf("      desktop icons hidden: %d\n", int(hidden));
+            sort3();
+            Check(IsWindow(app3) != FALSE && ZoneWindows().size() == 2, "sorting with desktop icons hidden does no harm");
+            if (hidden) SendMessageW(defView, WM_COMMAND, kToggleIcons, 0);
+            Pump(2500);
+            Check(IsWindowVisible(list) != FALSE, "desktop icons are shown again");
+            sort3();
+            CheckSorted(BringOnScreen(big), "and sorting works afterwards", 9, sort3);
+
+            // ── screen resolution changed while running ──
+            DEVMODEW now{}, smaller{};
+            now.dmSize = smaller.dmSize = sizeof(DEVMODEW);
+            EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &now);
+            smaller.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            smaller.dmPelsWidth = 1280;
+            smaller.dmPelsHeight = 720;
+            if (now.dmPelsWidth > 1280 && ChangeDisplaySettingsExW(nullptr, &smaller, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+                Pump(7000);
+                const Box screen = VirtualScreen();
+                bool shown = WaitFor([&] {
+                    auto ws = ZoneWindows();
+                    if (ws.size() != 2) return false;
+                    for (HWND h : ws) { RECT r; GetWindowRect(h, &r); if (!screen.Intersects({r.left, r.top, r.right, r.bottom})) return false; }
+                    return true;
+                }, 20000);
+                std::printf("      resolution %dx%d\n", screen.Width(), screen.Height());
+                Check(shown, "zones are shown after the resolution was lowered");
+                Screenshot(L"resolution-1280");
+                now.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                ChangeDisplaySettingsExW(nullptr, &now, nullptr, 0, nullptr);
+                Pump(7000);
+                Check(WaitFor([&] { return ShownTitle(big[0].rect) == TitleHeight(96) && ShownTitle(big[1].rect) == TitleHeight(96); }, 20000),
+                      "and return to their places when it is restored");
+            } else {
+                std::printf("SKIP  the resolution could not be changed on this machine\n");
+            }
+            sort3();
+        }
+
+        // ── edit mode: bar locked behind a dialog, declining a rule conflict, Esc during a drag ──
+        if (OpenEdit(app3)) {
+            HWND bar = nullptr;
+            for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"#32770", nullptr)) != nullptr;)
+                if (GetWindow(h, GW_OWNER) == EditWindow()) bar = h;
+            Check(bar && IsWindowEnabled(bar), "edit bar found");
+            Click(Center(big[1].rect), false, 2);
+            HWND rules = WaitDialog(IDC_FOLDER);
+            Check(rules != nullptr, "rules dialog opens");
+            if (rules) {
+                Check(!IsWindowEnabled(bar), "the edit bar cannot be used while a dialog is open");
+                SetText(rules, L".log, .pdf");
+                PostMessageW(rules, WM_COMMAND, IDOK, 0);
+                HWND box = WaitBox();
+                Check(box != nullptr, "a rule owned by another zone asks first");
+                Answer(box, IDNO);
+                WaitFor([&] { return !IsWindow(rules); }, 3000);
+                Pump(300);
+                Check(IsWindowEnabled(bar) != FALSE, "and the bar works again afterwards");
+            }
+            const Pt grab = {big[0].rect.left + big[0].rect.Width() / 2, big[0].rect.top + 12};
+            SetForegroundWindow(EditWindow());
+            Mouse(0, grab.x, grab.y);
+            Mouse(MOUSEEVENTF_LEFTDOWN, grab.x, grab.y);
+            Mouse(0, grab.x + 150, grab.y + 90);
+            Pump(300);
+            Key(VK_ESCAPE);
+            Pump(300);
+            Check(EditWindow() != nullptr, "Esc during a drag keeps edit mode open");
+            Mouse(MOUSEEVENTF_LEFTUP, grab.x + 150, grab.y + 90);
+            Pump(300);
+            SetForegroundWindow(EditWindow());
+            Key(VK_RETURN);
+            Check(WaitFor([] { return !EditWindow(); }, 3000), "Enter applies");
+            Pump(2000);
+            LoadedConfig c = store.Load();
+            auto has = [](const Zone& z, const wchar_t* r) { return std::find(z.rules.begin(), z.rules.end(), r) != z.rules.end(); };
+            Check(c.zones.size() == 2 && c.zones[0].rect == big[0].rect, "and the cancelled drag moved nothing");
+            Check(c.zones.size() == 2 && has(c.zones[0], L".pdf") && !has(c.zones[1], L".pdf") && has(c.zones[1], L".log"),
+                  "declining leaves the rule with its zone");
+            WaitFor([] { return ZoneWindows().size() == 2; });
+        } else {
+            Check(false, "edit mode opens");
+        }
+
         // Each scaling twice: changed while Explorer runs, and with an Explorer started at that scaling (as after signing in).
-        for (int round = 0; round < 4; ++round) {
-            const int percent = round < 2 ? 125 : 150;
+        const int percents[] = {125, 150, 175, 200};
+        for (int round = 0; round < 8; ++round) {
+            const int percent = percents[round / 2];
             const bool fresh = round % 2 == 1;
             const std::string tag = std::to_string(percent) + (fresh ? "% after restarting Explorer" : "% changed live");
             if (!fresh) {
-                bool set = SystemParametersInfoW(kSetScale, UINT(-current + (percent == 125 ? 1 : 2)), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+                bool set = SystemParametersInfoW(kSetScale, UINT(-current + round / 2 + 1), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
                 Pump(8000);
                 std::printf("      scaling %d%%: set %d, dpi %d\n", percent, int(set), DpiAt(PrimaryWorkArea()));
             } else {
@@ -727,8 +1075,8 @@ int Run(int argc, wchar_t** argv) {
                   ("icon cells are located correctly at " + tag).c_str());
             CheckSorted(BringOnScreen(big), ("sorting is correct at " + tag).c_str(), 9, sort3);
             Screenshot((L"scale-" + std::to_wstring(percent) + (fresh ? L"-fresh" : L"-live")).c_str());
-            if (round == 3 && OpenEdit(app3)) {
-                Screenshot(L"scale-150-edit");
+            if (round == 7 && OpenEdit(app3)) {
+                Screenshot(L"scale-200-edit");
                 SetForegroundWindow(EditWindow());
                 Key(VK_ESCAPE);
                 WaitFor([] { return !EditWindow(); }, 3000);

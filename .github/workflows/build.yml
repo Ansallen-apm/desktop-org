@@ -56,6 +56,27 @@ jobs:
           New-Item -ItemType Directory shots -Force | Out-Null
           & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots"
           $code = $LASTEXITCODE
+          # A second, virtual monitor for the multi-monitor checks. The driver is a signed open source one.
+          try {
+            $t = Join-Path $env:RUNNER_TEMP vdd
+            New-Item -ItemType Directory -Force $t | Out-Null
+            Invoke-WebRequest https://github.com/nefarius/nefcon/releases/download/v1.14.0/nefcon_v1.14.0.zip -OutFile $t\nefcon.zip
+            Invoke-WebRequest https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip -OutFile $t\driver.zip
+            Expand-Archive $t\nefcon.zip $t -Force
+            Expand-Archive $t\driver.zip $t -Force
+            $certs = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+            $certs.Import([IO.File]::ReadAllBytes("$t\VirtualDisplayDriver\mttvdd.cat"))
+            foreach ($c in $certs) {
+              [IO.File]::WriteAllBytes("$t\$($c.Thumbprint).cer", $c.Export('Cert'))
+              Import-Certificate -FilePath "$t\$($c.Thumbprint).cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            }
+            Push-Location $t
+            & "$t\x64\nefconw.exe" install .\VirtualDisplayDriver\MttVDD.inf "Root\MttVDD"
+            Pop-Location
+            Start-Sleep 15
+          } catch { "virtual monitor not installed: $_" }
+          & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots" monitors
+          $code += $LASTEXITCODE
           Add-Type -AssemblyName System.Drawing
           Get-ChildItem shots\*.bmp | ForEach-Object {
             $i = [Drawing.Image]::FromFile($_.FullName)
@@ -68,6 +89,10 @@ jobs:
           $quality.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality, [long]60)
           Get-ChildItem shots\*.png | ForEach-Object {
             $i = [Drawing.Image]::FromFile($_.FullName)
+            if ($i.Width -gt 1920) {  # two monitors side by side
+              $small = New-Object Drawing.Bitmap $i, ([int]($i.Width / 2)), ([int]($i.Height / 2))
+              $i.Dispose(); $i = $small
+            }
             $m = New-Object IO.MemoryStream
             $i.Save($m, $jpeg, $quality); $i.Dispose()
             $b = [Convert]::ToBase64String($m.ToArray())

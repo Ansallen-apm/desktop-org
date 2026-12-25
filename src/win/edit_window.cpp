@@ -174,7 +174,16 @@ LRESULT EditWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEMOVE:
-        if (m_drag != Drag::None) { m_to = CursorPoint(lp); Redraw(); }
+        if (m_drag != Drag::None) {
+            // The window spans every monitor: repaint only where the dragged box was and is.
+            const Box before = DragBox();
+            m_to = CursorPoint(lp);
+            for (const Box& b : {before, DragBox()}) {
+                RECT r = ToRect(b.Offset(-m_origin.x, -m_origin.y));
+                InflateRect(&r, 2, 2);
+                InvalidateRect(m_hwnd, &r, FALSE);
+            }
+        }
         return 0;
     case WM_LBUTTONUP:
         if (m_drag != Drag::None) { m_to = CursorPoint(lp); EndDrag(true); }

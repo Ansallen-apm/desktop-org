@@ -123,6 +123,16 @@ TEST(Screen, LayoutListsEveryMonitor) {
     EXPECT_EQ(a.size() % 9, 0u);
     EXPECT_EQ(a, ScreenLayout());
 }
+TEST_F(StoreTest, FileWithAnUnreadableZoneIsBackedUp) {
+    WriteRaw("[Zones]\r\nVersion=2\r\nCount=2\r\n[Zone0]\r\nName=Good\r\nLeft=0\r\nTop=0\r\nRight=200\r\nBottom=200\r\n"
+             "[Zone1]\r\nName=Bad\r\nLeft=x\r\nTop=0\r\nRight=200\r\nBottom=200\r\n");
+    LoadedConfig c = ConfigStore(path).Load();
+    ASSERT_EQ(c.status, LoadedConfig::Loaded);
+    EXPECT_EQ(c.zones.size(), 1u);
+    EXPECT_EQ(c.skipped, 1);
+    EXPECT_EQ(c.backup, path + L".corrupt.bak");
+    EXPECT_NE(GetFileAttributesW(c.backup.c_str()), INVALID_FILE_ATTRIBUTES);
+}
 TEST_F(StoreTest, SaveFailureIsReported) {
     EXPECT_FALSE(ConfigStore(dir + L"\\no\\such\\dir\\config.ini").Save({}));
 }

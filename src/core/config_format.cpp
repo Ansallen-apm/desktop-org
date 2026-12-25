@@ -33,8 +33,9 @@ static bool GetInt(const Section& s, const wchar_t* key, long long& out) {
     return *end == L'\0';
 }
 
-ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones) {
+ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones, int* skipped) {
     zones.clear();
+    if (skipped) *skipped = 0;
     std::map<std::wstring, Section> sections;
     std::wistringstream in(text);
     std::wstring line, cur;
@@ -57,6 +58,7 @@ ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones) {
 
     for (long long i = 0; i < count; ++i) {
         auto it = sections.find(L"zone" + std::to_wstring(i));
+        if (skipped) ++*skipped;  // until it turns out to be usable
         if (it == sections.end()) continue;
         const Section& s = it->second;
         long long l, t, r, b, color = 0;
@@ -64,6 +66,7 @@ ConfigStatus ParseConfig(const std::wstring& text, std::vector<Zone>& zones) {
             continue;
         const long long lim = 1000000;
         if (l < -lim || t < -lim || r > lim || b > lim || r <= l || b <= t) continue;
+        if (skipped) --*skipped;
         GetInt(s, L"color", color);
         Zone z;
         z.rect  = {int(l), int(t), int(r), int(b)};

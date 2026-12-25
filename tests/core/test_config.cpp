@@ -112,6 +112,16 @@ TEST(Config, SectionsBeyondCountAreIgnored) {
     EXPECT_EQ(z.size(), 1u);
 }
 
+TEST(Config, SkippedZonesAreCounted) {
+    std::vector<Zone> z;
+    int skipped = -1;
+    std::wstring text = std::wstring(kHead2) + L"Count=3\n" + ZoneText(0, kRect) + ZoneText(1, L"Left=9\nTop=0\nRight=1\nBottom=5");
+    ASSERT_EQ(ParseConfig(text, z, &skipped), ConfigStatus::Ok);  // zone 1 is inside out, zone 2 is missing
+    EXPECT_EQ(z.size(), 1u);
+    EXPECT_EQ(skipped, 2);
+    ASSERT_EQ(ParseConfig(std::wstring(kHead2) + L"Count=1\n" + ZoneText(0, kRect), z, &skipped), ConfigStatus::Ok);
+    EXPECT_EQ(skipped, 0);
+}
 TEST(Config, Invalid) {
     std::vector<Zone> z{MakeZone({}, L"")};
     EXPECT_EQ(ParseConfig(L"", z), ConfigStatus::Invalid);

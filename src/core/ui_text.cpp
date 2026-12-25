@@ -54,6 +54,8 @@ static const struct { const wchar_t *en, *zh; } kText[] = {
      L"無法讀取設定檔，已改用預設區塊。\n原檔案的備份位於：\n{0}"},
     {L"The settings file is in use or cannot be opened, so the default zones are shown:\n{0}\n\nIt was left untouched. Changes will not be saved until DesktopOrg is started again.",
      L"設定檔正被其他程式使用或無法開啟，因此顯示預設區塊：\n{0}\n\n設定檔未被更動。重新啟動 DesktopOrg 之前，變更不會儲存。"},
+    {L"{0} zone(s) in the settings file could not be read and were left out. A copy of the file was kept at:\n{1}",
+     L"設定檔中有 {0} 個區塊無法讀取，已略過。原檔案的備份位於：\n{1}"},
     {L"Your settings were upgraded. The old file was kept at:\n{0}", L"設定已升級，舊檔案的備份位於：\n{0}"},
     {L"An error in the previous version erased your sorting rules. Please choose \"Edit zones\" and set them again.",
      L"舊版程式的錯誤清空了歸類規則，請選擇「編輯區塊」重新設定。"},

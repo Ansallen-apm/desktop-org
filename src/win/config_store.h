@@ -7,6 +7,7 @@ struct LoadedConfig {
     std::vector<Zone> zones;
     std::wstring      backup;         // set for Upgraded and Corrupt
     bool              rulesLost = false;
+    int               skipped = 0;    // zones of a Loaded file that could not be read; backup is set then
 };
 
 class ConfigStore {

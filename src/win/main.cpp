@@ -88,6 +88,7 @@ void App::LoadConfig() {
         m_zones = MakeDefaultZones(PrimaryWorkArea(), DpiAt(PrimaryWorkArea()));
     if (c.status == LoadedConfig::Corrupt) Warn(Format(S::ConfigCorrupt, {c.backup}));
     if (c.status == LoadedConfig::Unreadable) Warn(Format(S::ConfigUnreadable, {c.backup}));
+    if (c.status == LoadedConfig::Loaded && c.skipped > 0) Warn(Format(S::ConfigPartial, {std::to_wstring(c.skipped), c.backup}));
     if (c.status == LoadedConfig::Upgraded) {
         if (c.rulesLost) Warn(T(S::ConfigRulesLost));
         else Notify(Format(S::ConfigUpgraded, {c.backup}));

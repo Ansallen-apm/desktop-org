@@ -65,8 +65,16 @@ LoadedConfig ConfigStore::Load() const {
         r.backup = m_path;
         return r;
     }
-    ConfigStatus st = ParseConfig(Decode(raw), r.zones);
-    if (st == ConfigStatus::Ok) { r.status = LoadedConfig::Loaded; return r; }
+    ConfigStatus st = ParseConfig(Decode(raw), r.zones, &r.skipped);
+    if (st == ConfigStatus::Ok) {
+        r.status = LoadedConfig::Loaded;
+        // The next save drops what could not be read, so keep a copy of the file as it is.
+        if (r.skipped > 0 && (r.backup = BackUp(m_path, L".corrupt.bak")).empty()) {
+            m_keepFile = true;
+            r.backup = m_path;
+        }
+        return r;
+    }
     if (st == ConfigStatus::Legacy) {
         r.status = LoadedConfig::Upgraded;
         r.rulesLost = LostAllRules(r.zones);
