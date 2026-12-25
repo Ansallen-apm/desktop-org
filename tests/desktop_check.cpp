@@ -524,7 +524,7 @@ int Run(int argc, wchar_t** argv) {
     Check(WaitFor([] { return !FindWindowW(kMainClass, nullptr) && ZoneWindows().empty(); }), "exit removes everything");
     // ── second run in Traditional Chinese: damaged settings, rule conflicts, failed save, no zones ──
     SetEnvironmentVariableW(L"DESKTOPORG_LANG", L"zh-TW");
-    auto start = [&]() -> HWND {
+    auto launch = [&]() -> HWND {
         ShellExecuteW(nullptr, L"open", argv[1], nullptr, nullptr, SW_SHOWNORMAL);
         HWND h = nullptr;
         WaitFor([&] { return (h = FindWindowW(kMainClass, nullptr)) != nullptr; });
@@ -644,7 +644,7 @@ int Run(int argc, wchar_t** argv) {
         c = store.Load();
         Check(c.status == LoadedConfig::Loaded && c.zones.empty() && ZoneWindows().empty(), "all zones can be deleted");
         Check(quit(app2), "exit");
-        app2 = start();
+        app2 = launch();
         Pump(2500);
         Check(app2 && ZoneWindows().empty() && store.Load().zones.empty(), "and they stay deleted after a restart");
         if (app2) Check(quit(app2), "exit");
