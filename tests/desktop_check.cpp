@@ -680,7 +680,7 @@ int Run(int argc, wchar_t** argv) {
         int current = 0;
         SystemParametersInfoW(kGetScale, 0, &current, 0);
         std::vector<Zone> big{zone(w.left + 2 * cw, w.top + 10, w.Width() - 3 * cw, w.Height() / 2 - 20, L"Documents \x6587\x4EF6", RGB(40, 70, 110), L".pdf, .jpg, .txt"),
-                              zone(w.left + 2 * cw, w.top + w.Height() / 2, w.Width() - 3 * cw, w.Height() / 2 - 10, L"Other", RGB(110, 80, 50), L".log, folder, shortcut")};
+                              zone(w.left + 2 * cw, w.top + w.Height() / 2, w.Width() - 3 * cw, w.Height() / 2 - 10, L"Other", RGB(110, 80, 50), L".log, <folder>, <shortcut>")};
         store.Save(big);
         HWND app3 = launch();
         WaitFor([] { return ZoneWindows().size() == 2; });
@@ -725,7 +725,7 @@ int Run(int argc, wchar_t** argv) {
                         offGrid, int(d.icons.size()), int(GetDpiForWindow(DesktopView().Connect() ? FindWindowExW(FindWindowExW(FindWindowW(L"Progman", nullptr), nullptr, L"SHELLDLL_DefView", nullptr), nullptr, L"SysListView32", nullptr) : nullptr)));
             Check(std::abs(minX % d.grid.cellW - d.grid.iconOffset.x) <= 2 && std::abs(minY % d.grid.cellH - d.grid.iconOffset.y) <= 2 && offGrid == 0,
                   ("icon cells are located correctly at " + tag).c_str());
-            CheckSorted(BringOnScreen(big), ("sorting is correct at " + tag).c_str(), 6, sort3);
+            CheckSorted(BringOnScreen(big), ("sorting is correct at " + tag).c_str(), 9, sort3);
             Screenshot((L"scale-" + std::to_wstring(percent) + (fresh ? L"-fresh" : L"-live")).c_str());
             if (round == 3 && OpenEdit(app3)) {
                 Screenshot(L"scale-150-edit");

@@ -2,6 +2,11 @@
 
 [繁體中文](#繁體中文) | [English](#english)
 
+
+![DesktopOrg](docs/preview.jpg)
+
+*自動測試在 Windows 上擷取的畫面 / captured by the automated test on Windows*
+
 ## 繁體中文
 
 DesktopOrg 在 Windows 桌面圖示後方顯示半透明的區塊，並依您設定的規則，把圖示排進對應區塊。只移動圖示的位置，不會搬移、改名或刪除任何檔案。

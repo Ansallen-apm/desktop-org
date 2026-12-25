@@ -130,4 +130,4 @@
 - `tests/win_tests.cpp`：設定檔讀寫、升級與損壞處理，以及螢幕計算、繪製和開機啟動。
 - `tests/desktop_check.cpp`：在 CI 的真實桌面上啟動程式，操作滑鼠與鍵盤，並檢查畫面像素。
 
-CI 主機只有單一 100% 縮放的英文螢幕。其餘需要人工確認的項目列在 [MANUAL_TESTS.md](MANUAL_TESTS.md)。
+CI 在單一螢幕上以 100%、125%、150% 縮放執行，並以英文和繁體中文介面各跑一輪。多螢幕等需要人工確認的項目列在 [MANUAL_TESTS.md](MANUAL_TESTS.md)。
