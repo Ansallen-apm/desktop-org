@@ -74,7 +74,10 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     FOLDERVIEWMODE mode{};
     int size = 48;
     if (FAILED(m_view->GetViewModeAndIconSize(&mode, &size)) || size <= 0) size = 48;
-    out.grid.iconOffset = {std::max(0, (int(spacing.x) - size) / 2), 2};
+    // The icon size is reported for 100% scaling; spacing and positions are in real pixels.
+    const int dpi = static_cast<int>(GetDpiForWindow(m_list));
+    if (dpi > 0) size = MulDiv(size, dpi, 96);
+    out.grid.iconOffset = {std::max(0, (int(spacing.x) - size) / 2), dpi > 0 ? 2 * dpi / 96 : 2};
 
     DWORD flags = 0;
     if (SUCCEEDED(m_view->GetCurrentFolderFlags(&flags))) {
