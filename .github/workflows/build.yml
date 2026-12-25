@@ -42,6 +42,8 @@ jobs:
         env:
           DESKTOPORG_CI: 1
         run: |
+          # Scaling above 125% needs a larger screen than the default 1024x768.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { "resolution not changed: $_" }
           $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
           Set-ItemProperty $adv HideFileExt 1
           Set-ItemProperty $adv HideIcons 0
