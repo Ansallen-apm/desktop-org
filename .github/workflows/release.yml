@@ -1,0 +1,30 @@
+name: release
+# Pushing a tag such as v2.0.0 builds, tests and packs that version and opens a DRAFT release with the
+# zip attached. Nothing is published until someone reviews the draft and presses "Publish".
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Pack
+        shell: pwsh
+        run: tools\package.ps1 -Exe build\Release\DesktopOrg.exe -Out dist -Tag "${{ github.ref_name }}"
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist -File -Include *.zip, *.sha256, *.pdb -Recurse | ForEach-Object FullName
+          gh release create "${{ github.ref_name }}" $files --draft --title "DesktopOrg ${{ github.ref_name }}" --notes-file dist\notes.md

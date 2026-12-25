@@ -1,33 +1,22 @@
+# Builds DesktopOrg and runs the unit tests. Needs Visual Studio 2022 with C++ tools (any edition).
 param([switch]$Release)
+$ErrorActionPreference = 'Stop'
+$config = if ($Release) { 'Release' } else { 'Debug' }
 
-$config = if ($Release) { "Release" } else { "Debug" }
-Write-Host "Building DesktopOrg [$config]..." -ForegroundColor Cyan
-
-$vcvars = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat"
-$cmake  = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-
-if (-Not (Test-Path $vcvars)) {
-    Write-Host "MSVC not found. Please install Visual Studio Build Tools." -ForegroundColor Red
-    exit 1
+$cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+if (-not $cmake) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $cmake = & $vswhere -latest -products * -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' | Select-Object -First 1
+    }
 }
+if (-not $cmake) { Write-Error 'CMake not found. Install Visual Studio 2022 with "Desktop development with C++".' }
 
-if (Test-Path "build") { Remove-Item -Recurse -Force "build" }
-New-Item -ItemType Directory -Path "build" | Out-Null
-
-$buildType = if ($Release) { "Release" } else { "Debug" }
-
-$result = cmd /c "`"$vcvars`" x64 && cd build && `"$cmake`" -G `"NMake Makefiles`" -DCMAKE_BUILD_TYPE=$buildType .. && nmake" 2>&1
-$result | Write-Host
-
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Build FAILED." -ForegroundColor Red
-    exit $LASTEXITCODE
-}
-
-$exe = "build\DesktopOrg.exe"
-$size = (Get-Item $exe).Length
-Write-Host ""
-Write-Host "Build SUCCESS [$config]" -ForegroundColor Green
-Write-Host "Output : $exe ($([math]::Round($size/1KB, 1)) KB)" -ForegroundColor Green
-Write-Host ""
-Write-Host "To run: .\build\DesktopOrg.exe" -ForegroundColor Yellow
+$build = Join-Path $PSScriptRoot 'build'
+& $cmake -S $PSScriptRoot -B $build -G 'Visual Studio 17 2022' -A x64
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& $cmake --build $build --config $config --parallel
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+& (Join-Path (Split-Path $cmake) 'ctest.exe') --test-dir $build -C $config --output-on-failure
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Write-Host "Built $build\$config\DesktopOrg.exe" -ForegroundColor Green

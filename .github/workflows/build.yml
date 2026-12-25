@@ -1,0 +1,119 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    # The platform-independent logic, with memory and undefined-behaviour checks.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build build --parallel
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        # 2022 has the Windows 10 desktop layout, 2025 the Windows 11 24H2 one.
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Desktop check
+        shell: pwsh
+        env:
+          DESKTOPORG_CI: 1
+        run: |
+          # Scaling above 125% needs a larger screen than the default 1024x768.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { "resolution not changed: $_" }
+          $adv = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+          Set-ItemProperty $adv HideFileExt 1
+          Set-ItemProperty $adv HideIcons 0
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+          Start-Sleep 8
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep 1
+          New-Item -ItemType Directory shots -Force | Out-Null
+          & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots"
+          $code = $LASTEXITCODE
+          # A second, virtual monitor for the multi-monitor checks. The driver is a signed open source one.
+          try {
+            $t = Join-Path $env:RUNNER_TEMP vdd
+            New-Item -ItemType Directory -Force $t | Out-Null
+            Invoke-WebRequest https://github.com/nefarius/nefcon/releases/download/v1.14.0/nefcon_v1.14.0.zip -OutFile $t\nefcon.zip
+            Invoke-WebRequest https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip -OutFile $t\driver.zip
+            Expand-Archive $t\nefcon.zip $t -Force
+            Expand-Archive $t\driver.zip $t -Force
+            $certs = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+            $certs.Import([IO.File]::ReadAllBytes("$t\VirtualDisplayDriver\mttvdd.cat"))
+            foreach ($c in $certs) {
+              [IO.File]::WriteAllBytes("$t\$($c.Thumbprint).cer", $c.Export('Cert'))
+              Import-Certificate -FilePath "$t\$($c.Thumbprint).cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            }
+            Push-Location $t
+            & "$t\x64\nefconw.exe" install .\VirtualDisplayDriver\MttVDD.inf "Root\MttVDD"
+            Pop-Location
+            Start-Sleep 15
+          } catch { "virtual monitor not installed: $_" }
+          & build\Release\desktop_check.exe "$PWD\build\Release\DesktopOrg.exe" "$PWD\shots" monitors
+          $code += $LASTEXITCODE
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem shots\*.bmp | ForEach-Object {
+            $i = [Drawing.Image]::FromFile($_.FullName)
+            $i.Save([IO.Path]::ChangeExtension($_.FullName, 'png'), [Drawing.Imaging.ImageFormat]::Png)
+            $i.Dispose(); Remove-Item $_
+          }
+          # Artifacts need a login; a compact copy in the log lets the pictures be checked from anywhere.
+          $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+          $quality = New-Object Drawing.Imaging.EncoderParameters 1
+          $quality.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality, [long]60)
+          Get-ChildItem shots\*.png | ForEach-Object {
+            $i = [Drawing.Image]::FromFile($_.FullName)
+            if ($i.Width -gt 1920) {  # two monitors side by side
+              $small = New-Object Drawing.Bitmap $i, ([int]($i.Width / 2)), ([int]($i.Height / 2))
+              $i.Dispose(); $i = $small
+            }
+            $m = New-Object IO.MemoryStream
+            $i.Save($m, $jpeg, $quality); $i.Dispose()
+            $b = [Convert]::ToBase64String($m.ToArray())
+            for ($k = 0; $k -lt $b.Length; $k += 4000) { "IMG $($_.BaseName) $($b.Substring($k, [Math]::Min(4000, $b.Length - $k)))" }
+          }
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore
+      - name: Pack
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: tools\package.ps1 -Exe build\Release\DesktopOrg.exe -Out dist
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: DesktopOrg
+          path: |
+            dist/*.zip
+            dist/*.sha256
+            dist/*.pdb
