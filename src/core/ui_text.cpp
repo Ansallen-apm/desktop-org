@@ -35,7 +35,7 @@ static const struct { const wchar_t *en, *zh; } kText[] = {
     {L"Another zone already has these rules:\n\n{0}\n\nMove them to this zone?",
      L"以下規則已屬於其他區塊：\n\n{0}\n\n要移到這個區塊嗎？"},
 
-    {L"Sorted {0} icons.", L"已歸類 {0} 個圖示。"},
+    {L"Sorted {0} icon(s).", L"已歸類 {0} 個圖示。"},
     {L"No icon matches your rules.", L"沒有符合規則的圖示。"},
     {L"{1} did not fit in \"{0}\".", L"「{0}」尚有 {1} 個放不下。"},
     {L"Could not access the desktop icons. Please try again.", L"無法存取桌面圖示，請再試一次。"},
@@ -43,8 +43,10 @@ static const struct { const wchar_t *en, *zh; } kText[] = {
     {L"\"Auto arrange icons\" is on, so Windows will not keep icons in zones.\n\nTurn it off and continue?",
      L"桌面已開啟「自動排列圖示」，圖示無法固定在區塊內。\n\n要關閉它並繼續嗎？"},
 
-    {L"Restored {0} icons.", L"已還原 {0} 個圖示。"},
+    {L"Restored {0} icon(s).", L"已還原 {0} 個圖示。"},
     {L"Could not restore the icons. Please try again.", L"無法還原圖示，請再試一次。"},
+    {L"\"Auto arrange icons\" is on, so the icons cannot be put back. Turn it off (right-click the desktop > View) and try again.",
+     L"「自動排列圖示」已開啟，無法還原圖示位置。請在桌面按右鍵 >「檢視」中關閉後再試一次。"},
     {L"\"Auto arrange icons\" is on, so the icons were not moved with their zone.",
      L"桌面已開啟「自動排列圖示」，因此圖示沒有跟著區塊移動。"},
     {L"The zone moved, but its icons could not be moved.", L"區塊已移動，但無法移動其中的圖示。"},

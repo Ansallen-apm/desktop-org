@@ -1,5 +1,6 @@
 // Platform-independent data types. Everything in src/core builds and tests on any OS.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,6 +19,13 @@ struct Box {
     }
     bool Intersects(const Box& b) const {
         return left < b.right && b.left < right && top < b.bottom && b.top < bottom;
+    }
+    // The common part; empty (zero size) when there is none.
+    Box Clip(const Box& b) const {
+        Box r{std::max(left, b.left), std::max(top, b.top), std::min(right, b.right), std::min(bottom, b.bottom)};
+        if (r.right < r.left) r.right = r.left;
+        if (r.bottom < r.top) r.bottom = r.top;
+        return r;
     }
     Box Offset(int dx, int dy) const { return {left + dx, top + dy, right + dx, bottom + dy}; }
 };

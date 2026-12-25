@@ -509,3 +509,61 @@ TEST(PerMonitorGrid, MoveStepsAndAlignmentFollowTheMonitor) {
     AlignMovedZones(d, shown, TwoSizes(), e);         // other cell size: left to the re-layout
     EXPECT_EQ(e.Zones()[0].moved, (Pt{1600, 100}));
 }
+
+TEST(PerMonitorGrid, AZoneAcrossTwoMonitorsUsesOnlyTheOneItIsMostlyOn) {
+    FakeDesktop desk;
+    desk.state.monitors = {BigCells()};
+    for (int i = 0; i < 6; ++i) desk.Add(L"t" + std::to_wstring(i) + L".txt", {16 + 80 * i, 802});
+    // 240 wide on the first monitor, 100 on the second: icons only go on the first
+    std::vector<Zone> zones{MakeZone({1680, 0, 2020, 300}, L".txt")};
+    SortReport r;
+    SortDesktop(desk, zones, TwoSizes(), false, r);
+    EXPECT_EQ(r.placed, 6);
+    for (int i = 0; i < 6; ++i) EXPECT_LE(desk.At(L"t" + std::to_wstring(i) + L".txt").x + 64, 1920) << i;
+    EXPECT_EQ(desk.At(L"t3.txt"), (Pt{1696, 102}));   // three columns of 80, then the next row
+}
+
+TEST(PerMonitorGrid, AnEstimatedPrimaryGridAlsoGetsASecondLook) {
+    FakeDesktop exact, estimated;
+    estimated.state.gridExact = false;
+    for (FakeDesktop* d : {&exact, &estimated}) d->Add(L"a.txt", {16, 802});
+    std::vector<Zone> zones{MakeZone({400, 0, 660, 300}, L".txt")};
+    SortReport r;
+    SortDesktop(exact, zones, PlainScreen(), false, r);
+    SortDesktop(estimated, zones, PlainScreen(), false, r);
+    EXPECT_GT(estimated.reads, exact.reads);
+    EXPECT_EQ(estimated.At(L"a.txt"), exact.At(L"a.txt"));
+}
+
+TEST(PerMonitorGrid, AMovedZoneIsLaidOutOnceMoreWhenItsNewGridWasEstimated) {
+    FakeDesktop exact, estimated;
+    exact.state.monitors = {BigCells(true)};
+    estimated.state.monitors = {BigCells(false)};
+    std::vector<Zone> shown{MakeZone({400, 0, 660, 300}, L"", L"A")};
+    const ScreenInfo screen = TwoSizes();
+    for (FakeDesktop* d : {&exact, &estimated}) {
+        d->Add(L"one", {416, 2});
+        d->Add(L"two", {496, 2});
+        ZoneEditor e(shown);
+        e.Move(0, 1520, 0);
+        EXPECT_EQ(MoveIconsWithZones(*d, shown, e, &screen), ActionResult::Ok);
+        EXPECT_EQ(d->At(L"one"), (Pt{1944, 2}));
+        EXPECT_EQ(d->At(L"two"), (Pt{2064, 2}));
+    }
+    EXPECT_GT(estimated.reads, exact.reads);
+}
+
+TEST(MoveWithZone, AZoneLaidOutAgainAvoidsIconsOfAnotherMovedZone) {
+    FakeDesktop desk;
+    desk.state.monitors = {BigCells()};
+    desk.Add(L"from near", {416, 2});                 // zone A goes to the other monitor: laid out again
+    desk.Add(L"from far", {2064, 152});               // zone B moves within that monitor, onto A's first cell
+    std::vector<Zone> shown{MakeZone({400, 0, 660, 300}, L"", L"A"), MakeZone({2040, 150, 2300, 450}, L"", L"B")};
+    ZoneEditor e(shown);
+    e.Move(0, 1520, 0);
+    e.Move(1, -120, -150);
+    const ScreenInfo screen = TwoSizes();
+    EXPECT_EQ(MoveIconsWithZones(desk, shown, e, &screen), ActionResult::Ok);
+    EXPECT_EQ(desk.At(L"from far"), (Pt{1944, 2}));
+    EXPECT_EQ(desk.At(L"from near"), (Pt{2064, 2}));  // the next free cell
+}

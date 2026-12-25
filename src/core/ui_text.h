@@ -10,7 +10,7 @@ enum class S {
     NameTitle, NamePrompt, NewZone,
     RulesTitle, RulesPrompt, RulesFolder, RulesShortcut, RulesInvalid, RulesConflict,
     SortDone, SortNothing, SortOverflow, SortFailed, SortPartial, AutoArrangeAsk,
-    UndoDone, UndoFailed, MoveSkipped, MoveFailed,
+    UndoDone, UndoFailed, UndoAutoArrange, MoveSkipped, MoveFailed,
     SaveFailed, ConfigCorrupt, ConfigUnreadable, ConfigPartial, ConfigUpgraded, ConfigRulesLost,
     AlreadyRunning, HotkeyBusy, BackdropFallback, AutostartFailed, StartFailed, DiagnosticsCopied,
     DefaultDocs, DefaultMedia, FolderWord, ShortcutWord,

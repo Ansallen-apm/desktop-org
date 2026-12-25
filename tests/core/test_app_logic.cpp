@@ -25,10 +25,10 @@ TEST_F(Text, EveryStringExistsInBothLanguages) {
 }
 
 TEST_F(Text, Format) {
-    EXPECT_EQ(Format(S::SortDone, {L"12"}), L"Sorted 12 icons.");
+    EXPECT_EQ(Format(S::SortDone, {L"12"}), L"Sorted 12 icon(s).");
     EXPECT_EQ(Format(S::SortOverflow, {L"Media", L"5"}), L"5 did not fit in \"Media\".");  // arguments in any order
-    EXPECT_EQ(Format(S::SortDone, {}), L"Sorted {0} icons.");                                // missing argument stays visible
-    EXPECT_EQ(Format(S::SortDone, {L"{0}"}), L"Sorted {0} icons.");                          // no recursive expansion
+    EXPECT_EQ(Format(S::SortDone, {}), L"Sorted {0} icon(s).");                                // missing argument stays visible
+    EXPECT_EQ(Format(S::SortDone, {L"{0}"}), L"Sorted {0} icon(s).");                          // no recursive expansion
     EXPECT_EQ(Format(S::MenuExit, {L"unused"}), L"E&xit");
     SetChinese(true);
     EXPECT_EQ(Format(S::SortOverflow, {L"媒體", L"5"}), L"「媒體」尚有 5 個放不下。");
@@ -45,18 +45,18 @@ TEST_F(Text, SortSummary) {
 
     r.placed = 32;
     s = SortSummary(ActionResult::Ok, r, zones);
-    EXPECT_EQ(s.text, L"Sorted 32 icons.");
+    EXPECT_EQ(s.text, L"Sorted 32 icon(s).");
     EXPECT_EQ(s.level, Level::Info);
 
     r.overflow = {0, 5};
     s = SortSummary(ActionResult::Ok, r, zones);
-    EXPECT_EQ(s.text, L"Sorted 32 icons.\n5 did not fit in \"Media\".");
+    EXPECT_EQ(s.text, L"Sorted 32 icon(s).\n5 did not fit in \"Media\".");
     EXPECT_EQ(s.level, Level::Warning);
 
     r.placed = 0;
     r.overflow = {2, 1};
     s = SortSummary(ActionResult::Misplaced, r, zones);
-    EXPECT_EQ(s.text, L"Sorted 0 icons.\n2 did not fit in \"Docs\".\n1 did not fit in \"Media\".\nWindows placed some icons elsewhere.");
+    EXPECT_EQ(s.text, L"Sorted 0 icon(s).\n2 did not fit in \"Docs\".\n1 did not fit in \"Media\".\nWindows placed some icons elsewhere.");
     EXPECT_EQ(s.level, Level::Warning);
 
     s = SortSummary(ActionResult::Failed, r, zones);
@@ -74,12 +74,12 @@ TEST_F(Text, SortSummary) {
 }
 
 TEST_F(Text, UndoSummary) {
-    EXPECT_EQ(UndoSummary(ActionResult::Ok, 4).text, L"Restored 4 icons.");
+    EXPECT_EQ(UndoSummary(ActionResult::Ok, 4).text, L"Restored 4 icon(s).");
     EXPECT_EQ(UndoSummary(ActionResult::Ok, 4).level, Level::Info);
     EXPECT_EQ(UndoSummary(ActionResult::Misplaced, 4).level, Level::Warning);
     EXPECT_NE(UndoSummary(ActionResult::Misplaced, 4).text.find(L"Restored 4"), std::wstring::npos);
     EXPECT_EQ(UndoSummary(ActionResult::Failed, 0).level, Level::Error);
-    EXPECT_EQ(UndoSummary(ActionResult::AutoArrange, 0).level, Level::Error);
+    EXPECT_EQ(UndoSummary(ActionResult::AutoArrange, 0).level, Level::Warning);
 }
 
 TEST_F(Text, MoveSummary) {
@@ -153,4 +153,11 @@ TEST(DiagnosticsText, DescribesTheMachineWithoutNames) {
 
     Diagnostics none;
     EXPECT_NE(DiagnosticsText(none).find(L"could NOT be read"), std::wstring::npos);
+}
+
+TEST_F(EnglishText, UndoExplainsAutoArrange) {
+    Summary s = UndoSummary(ActionResult::AutoArrange, 0);
+    EXPECT_NE(s.text.find(L"Auto arrange"), std::wstring::npos);
+    EXPECT_EQ(s.level, Level::Warning);
+    EXPECT_EQ(UndoSummary(ActionResult::Failed, 0).level, Level::Error);
 }

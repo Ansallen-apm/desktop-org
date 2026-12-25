@@ -256,6 +256,7 @@ void App::Execute(int cmd) {
     case CmdDiagnostics: CopyDiagnostics(); break;
     }
     m_busy = false;
+    m_desktop.Disconnect();
     if (IsWindow(m_hwnd)) SetTimer(m_hwnd, TimerTrim, 5000, nullptr);
 }
 

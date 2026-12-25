@@ -7,6 +7,7 @@
 struct DesktopSnapshot {
     std::vector<IconInfo> icons;
     GridMetrics           grid;       // of the primary monitor, and of any place no part covers
+    bool                  gridExact = true;  // false while the cell size of `grid` is only an estimate
     std::vector<GridPart> monitors;   // per monitor, where they differ
     bool                  autoArrange = false;
 };

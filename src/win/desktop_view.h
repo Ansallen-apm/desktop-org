@@ -15,6 +15,8 @@ using PidlPtr = std::unique_ptr<ITEMIDLIST_RELATIVE, PidlFree>;
 class DesktopView : public IconDesktop {
 public:
     bool Connect();
+    // Lets go of Explorer between operations; what was learned about the icons is kept.
+    void Disconnect();
     bool Read(DesktopSnapshot& out) override;
     bool SetAutoArrange(bool on) override;
     bool Position(const std::vector<IconMove>& moves) override;

@@ -4,6 +4,12 @@
 #include <shlwapi.h>
 #include <algorithm>
 
+void DesktopView::Disconnect() {
+    m_view.Reset();
+    m_pidls.clear();
+    m_list = nullptr;
+}
+
 bool DesktopView::Connect() {
     m_view.Reset();
     m_pidls.clear();
@@ -88,8 +94,12 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     if (SUCCEEDED(m_view->Items(SVGIO_ALLVIEW, IID_PPV_ARGS(&all))) && all) {
         PITEMID_CHILD batch[64];
         ULONG got = 0;
-        while (SUCCEEDED(all->Next(ARRAYSIZE(batch), batch, &got)) && got > 0) {
-            for (ULONG k = 0; k < got; ++k) items.emplace_back((ITEMIDLIST_RELATIVE*)batch[k]);  // C cast: drops the SDK's __unaligned
+        for (;;) {
+            const HRESULT hr = all->Next(ARRAYSIZE(batch), batch, &got);
+            if (FAILED(hr)) return false;  // Explorer went away: not the same as an empty desktop
+            for (ULONG k = 0; k < got; ++k)
+                if (batch[k]) items.emplace_back((ITEMIDLIST_RELATIVE*)batch[k]);  // C cast: drops the SDK's __unaligned
+            if (hr != S_OK || got == 0) break;
             got = 0;
         }
     } else {
@@ -123,6 +133,7 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         out.icons.push_back(std::move(info));
         m_pidls.push_back(std::move(pidl));
     }
+    if (out.icons.empty() && !items.empty()) return false;  // none could be located: Explorer is not answering
     m_known.swap(known);  // forgets icons that are gone
 
     // Positions are in real pixels and the icon size is for 100% scaling. The spacing is in real pixels
@@ -156,8 +167,7 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         return g;
     };
     const int shown = DpiAt(PrimaryWorkArea());
-    bool exact = true;
-    out.grid = measure(Box{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, shown, exact);
+    out.grid = measure(Box{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, shown, out.gridExact);
     const std::vector<int> layout = ScreenLayout();  // 9 numbers per monitor: its rectangle, work area and DPI
     for (size_t k = 0; k + 8 < layout.size(); k += 9) {
         if (layout[k + 8] == shown) continue;

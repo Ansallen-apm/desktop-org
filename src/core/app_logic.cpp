@@ -15,7 +15,8 @@ Summary SortSummary(ActionResult result, const SortReport& r, const std::vector<
 }
 
 Summary UndoSummary(ActionResult result, int restored) {
-    if (result == ActionResult::Failed || result == ActionResult::AutoArrange) return {T(S::UndoFailed), Level::Error};
+    if (result == ActionResult::AutoArrange) return {T(S::UndoAutoArrange), Level::Warning};
+    if (result == ActionResult::Failed) return {T(S::UndoFailed), Level::Error};
     std::wstring text = Format(S::UndoDone, {std::to_wstring(restored)});
     if (result == ActionResult::Misplaced) return {text + L"\n" + T(S::SortPartial), Level::Warning};
     return {text, Level::Info};
