@@ -1,0 +1,39 @@
+name: probe
+on:
+  push:
+    branches: ['claude/**']
+jobs:
+  monitors:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Add a virtual monitor
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP vdd
+          New-Item -ItemType Directory -Force $t | Out-Null
+          Invoke-WebRequest https://github.com/nefarius/nefcon/releases/download/v1.14.0/nefcon_v1.14.0.zip -OutFile $t\nefcon.zip
+          Invoke-WebRequest https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/25.7.23/VirtualDisplayDriver-x86.Driver.Only.zip -OutFile $t\driver.zip
+          Expand-Archive $t\nefcon.zip $t -Force
+          Expand-Archive $t\driver.zip $t -Force
+          Get-ChildItem $t -Recurse -Depth 2 | Select-Object -ExpandProperty FullName
+          $certs = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+          $certs.Import([IO.File]::ReadAllBytes("$t\VirtualDisplayDriver\mttvdd.cat"))
+          foreach ($c in $certs) {
+            $f = "$t\$($c.Thumbprint).cer"
+            [IO.File]::WriteAllBytes($f, $c.Export('Cert'))
+            Import-Certificate -FilePath $f -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            "trusted $($c.Subject)"
+          }
+          Push-Location $t
+          & "$t\x64\nefconw.exe" install .\VirtualDisplayDriver\MttVDD.inf "Root\MttVDD"
+          "nefcon exit $LASTEXITCODE"
+          Pop-Location
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::AllScreens | Format-Table DeviceName, Primary, Bounds, WorkingArea -AutoSize | Out-String -Width 200
+          Get-PnpDevice -Class Display, Monitor -ErrorAction SilentlyContinue | Format-Table Status, Class, FriendlyName, InstanceId -AutoSize | Out-String -Width 200
+          Get-Content C:\VirtualDisplayDriver\vdd_settings.xml -ErrorAction SilentlyContinue | Select-Object -First 40
