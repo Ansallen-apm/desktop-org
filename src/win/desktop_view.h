@@ -3,12 +3,15 @@
 #include "win.h"
 #include "desktop_ops.h"
 #include <shlobj.h>
+#include <map>
 #include <memory>
+#include <string>
 
 struct PidlFree { void operator()(ITEMIDLIST_RELATIVE* p) const { CoTaskMemFree(p); } };
 using PidlPtr = std::unique_ptr<ITEMIDLIST_RELATIVE, PidlFree>;
 
-// Cheap to create. Make a new one per operation so an Explorer restart cannot leave a stale connection.
+// Connect once per operation, so an Explorer restart cannot leave a stale connection. Keeping the
+// object between operations keeps what it learned about each icon.
 class DesktopView : public IconDesktop {
 public:
     bool Connect();
@@ -22,4 +25,6 @@ private:
     ComPtr<IFolderView2> m_view;
     std::vector<PidlPtr> m_pidls;  // m_pidls[i] belongs to icons[i] of the latest Read
     HWND m_list = nullptr;
+    // Name and kind of each icon by its item ID bytes: asking the shell again costs disk access.
+    std::map<std::string, IconInfo> m_known;
 };

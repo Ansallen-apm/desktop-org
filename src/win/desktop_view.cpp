@@ -82,24 +82,48 @@ bool DesktopView::Read(DesktopSnapshot& out) {
     POINT origin{};
     ClientToScreen(m_list, &origin);
 
-    int count = 0;
-    if (FAILED(m_view->ItemCount(SVGIO_ALLVIEW, &count))) return false;
-    for (int i = 0; i < count; ++i) {
-        PITEMID_CHILD raw = nullptr;
-        if (FAILED(m_view->Item(i, &raw)) || !raw) continue;  // vanished meanwhile
-        PidlPtr pidl((ITEMIDLIST_RELATIVE*)raw);  // C cast: drops the SDK's __unaligned
-        POINT p{};
-        IconInfo info;
-        if (FAILED(m_view->GetItemPosition(raw, &p))) continue;
-        // Desktop children are relative to the root of the shell namespace, so this is an absolute ID list.
-        if (!Describe(reinterpret_cast<PCUIDLIST_ABSOLUTE>(raw), info)) {
-            info.kind = ItemKind::System;  // unknown: never moved, still an obstacle
-            info.id = L"?" + std::to_wstring(i);
+    // All item IDs in a few calls into Explorer where possible, else one call per icon.
+    std::vector<PidlPtr> items;
+    ComPtr<IEnumIDList> all;
+    if (SUCCEEDED(m_view->Items(SVGIO_ALLVIEW, IID_PPV_ARGS(&all))) && all) {
+        PITEMID_CHILD batch[64];
+        ULONG got = 0;
+        while (SUCCEEDED(all->Next(ARRAYSIZE(batch), batch, &got)) && got > 0) {
+            for (ULONG k = 0; k < got; ++k) items.emplace_back((ITEMIDLIST_RELATIVE*)batch[k]);  // C cast: drops the SDK's __unaligned
+            got = 0;
         }
+    } else {
+        int count = 0;
+        if (FAILED(m_view->ItemCount(SVGIO_ALLVIEW, &count))) return false;
+        for (int i = 0; i < count; ++i) {
+            PITEMID_CHILD raw = nullptr;
+            if (SUCCEEDED(m_view->Item(i, &raw)) && raw) items.emplace_back((ITEMIDLIST_RELATIVE*)raw);
+        }
+    }
+
+    std::map<std::string, IconInfo> known;
+    int unknown = 0;
+    for (PidlPtr& pidl : items) {
+        const PCUITEMID_CHILD raw = reinterpret_cast<PCUITEMID_CHILD>(pidl.get());
+        POINT p{};
+        if (FAILED(m_view->GetItemPosition(raw, &p))) continue;  // vanished meanwhile
+        // Desktop children are relative to the root of the shell namespace, so this is an absolute ID list.
+        const PCUIDLIST_ABSOLUTE absolute = reinterpret_cast<PCUIDLIST_ABSOLUTE>(pidl.get());
+        const std::string key(reinterpret_cast<const char*>(pidl.get()), ILGetSize(absolute));
+        IconInfo info;
+        auto seen = m_known.find(key);
+        if (seen != m_known.end()) {
+            info = seen->second;
+        } else if (!Describe(absolute, info)) {
+            info.kind = ItemKind::System;  // unknown: never moved, still an obstacle
+            info.id = L"?" + std::to_wstring(unknown++);
+        }
+        if (info.id[0] != L'?') known[key] = info;
         info.pos = {int(p.x + origin.x), int(p.y + origin.y)};
         out.icons.push_back(std::move(info));
         m_pidls.push_back(std::move(pidl));
     }
+    m_known.swap(known);  // forgets icons that are gone
 
     // Positions are in real pixels and the icon size is for 100% scaling. The spacing is in real pixels
     // too, except that Windows 11 keeps reporting it for the scaling Explorer started with: then the
@@ -110,7 +134,11 @@ bool DesktopView::Read(DesktopSnapshot& out) {
         if (!out.grid.snap || scaled == raw) return scaled;
         std::vector<int> at;
         for (const IconInfo& i : out.icons) at.push_back(horizontal ? i.pos.x : i.pos.y);
-        return FitSpacing({scaled, scaled - 1, scaled + 1, scaled - 2, scaled + 2, raw}, at);
+        // Row height does not grow quite in step with the scaling, so look a little around the estimate.
+        std::vector<int> candidates{scaled};
+        for (int k = 1; k <= 8; ++k) { candidates.push_back(scaled - k); candidates.push_back(scaled + k); }
+        candidates.push_back(raw);
+        return FitSpacing(candidates, at);
     };
     out.grid.cellW = cell(spacing.x, true);
     out.grid.cellH = cell(spacing.y, false);

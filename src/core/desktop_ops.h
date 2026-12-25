@@ -43,6 +43,10 @@ Pt SnapPhase(const DesktopSnapshot& d, const Box& workArea);
 // others. Icons on the snap grid lie whole cells apart: returns the candidate spacing that fits their
 // coordinates best, the earliest one on a tie. Candidates that are not positive are ignored.
 int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coordinates);
+// Each monitor's snap grid starts at its own corner. A zone dragged, with icons, to another monitor is
+// shifted by up to half a cell (and so is the distance its icons travel) so that they land on the new
+// grid in the same places inside the zone. Call before using the editor's result.
+void AlignMovedZones(const DesktopSnapshot& d, const std::vector<Zone>& shown, const ScreenInfo& screen, ZoneEditor& edited);
 // Topmost zone containing the icon, or -1.
 int ZoneOfIcon(const GridMetrics& g, Pt iconPos, const std::vector<Zone>& zones);
 // Per zone: the distance it should move in steps of, so that its icons stay on the snap grid.

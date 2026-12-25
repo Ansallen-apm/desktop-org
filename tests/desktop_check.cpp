@@ -909,8 +909,10 @@ int Run(int argc, wchar_t** argv) {
         store.Save(big);
         // A hotkey another program owns: the program still starts, and the other hotkey works.
         RegisterHotKey(nullptr, 77, MOD_CONTROL | MOD_SHIFT, 'D');
+        const DWORD startTick = GetTickCount();
         HWND app3 = launch();
         Check(WaitFor([] { return ZoneWindows().size() == 2; }), "starts although a hotkey is taken");
+        std::printf("PERF  from starting the program to zones on screen: about %lu ms\n", GetTickCount() - startTick);
         Chord('E');
         Check(WaitFor([] { return EditWindow() && IsWindowVisible(EditWindow()); }, 5000), "and the other hotkey works");
         Pump(500);
@@ -1088,6 +1090,7 @@ int Run(int argc, wchar_t** argv) {
         Check(DpiAt(PrimaryWorkArea()) == 96, "scaling restored");
         // ── cost: what the program used over this whole stage, and how long the desktop calls take ──
         if (app3) {
+            Pump(8000);  // idle for a moment, as it is nearly all the time
             DWORD pid = 0;
             GetWindowThreadProcessId(app3, &pid);
             if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {

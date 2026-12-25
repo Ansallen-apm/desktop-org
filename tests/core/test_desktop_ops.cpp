@@ -16,6 +16,61 @@ TEST(FitSpacing, IconPositionsSettleIt) {
     // ...and the other way round, with coordinates left of the primary monitor.
     EXPECT_EQ(FitSpacing({113, 75}, {-130, -55, 20, 170}), 75);
 }
+TEST(FitSpacing, IgnoresTheStepBetweenMonitors) {
+    // Rows 100 apart on two monitors whose grids are 37 out of step; most icons are on the second one.
+    EXPECT_EQ(FitSpacing({103, 102, 104, 101, 105, 100, 106, 155}, {2, 102, -1041, -941, -841, -741, -641, -541}), 100);
+    // The same value listed many times counts once.
+    EXPECT_EQ(FitSpacing({90, 80}, {16, 16, 16, 96, 96, 176}), 80);
+}
+
+// Two monitors side by side, 1920 wide: with 80-pixel cells their grids are out of step.
+static ScreenInfo TwoScreens() {
+    ScreenInfo s = PlainScreen();
+    s.workArea = [](const Box& z) { return z.left + z.Width() / 2 < 0 ? Box{-1920, 0, 0, 1040} : Box{0, 0, 1920, 1040}; };
+    return s;
+}
+TEST(AlignMovedZones, AZoneMovedToAnotherMonitorLandsOnItsGrid) {
+    DesktopSnapshot d;
+    d.grid = Grid();
+    d.grid.snap = true;
+    // left monitor: cells start at -1920, which is 0 modulo 80 only by luck; use 1000-wide offsets to break it
+    const int leftCell = -1920 + 30;                     // that monitor's grid starts 30 further
+    d.icons = {Icon(L"a.pdf", {leftCell + 80 + 16, 100 + 2}), Icon(L"b.pdf", {leftCell + 160 + 16, 100 + 2}),
+               Icon(L"on primary.txt", {16, 2}), Icon(L"too.txt", {96, 2})};
+    std::vector<Zone> shown{MakeZone({leftCell + 70, 60, leftCell + 470, 400}, {L".pdf"})};
+    ZoneEditor editor(shown);
+    editor.Zones()[0].moveStep = {80, 100};
+    editor.Move(0, 2000, 200);                           // dragged onto the primary monitor
+    const Pt dragged = editor.Zones()[0].moved;
+    EXPECT_EQ(dragged, (Pt{2000, 200}));                 // whole cells
+    AlignMovedZones(d, shown, TwoScreens(), editor);
+    const Pt moved = editor.Zones()[0].moved;
+    EXPECT_LE(std::abs(moved.x - dragged.x), 40);
+    EXPECT_EQ(moved.y, 200);                             // rows are in step
+    // the icons land exactly on the primary grid, and the zone moved by the same distance
+    EXPECT_EQ((leftCell + 80 + moved.x) % 80, 0);
+    EXPECT_EQ(editor.Zones()[0].zone.rect, shown[0].rect.Offset(moved.x, moved.y));
+}
+TEST(AlignMovedZones, LeavesOtherMovesAlone) {
+    DesktopSnapshot d;
+    d.grid = Grid();
+    d.grid.snap = true;
+    d.icons = {Icon(L"a.pdf", {96, 102}), Icon(L"b.txt", {16, 2})};
+    std::vector<Zone> shown{MakeZone({70, 60, 470, 400}, {L".pdf"}), MakeZone({900, 60, 1200, 400}, {L".zip"})};
+    ZoneEditor editor(shown);
+    editor.Zones()[0].moveStep = {80, 100};
+    editor.Move(0, 160, 100);                            // same monitor, whole cells
+    editor.Move(1, 33, 7);                               // holds no icons: moves freely
+    AlignMovedZones(d, shown, TwoScreens(), editor);
+    EXPECT_EQ(editor.Zones()[0].moved, (Pt{160, 100}));
+    EXPECT_EQ(editor.Zones()[1].moved, (Pt{33, 7}));
+    d.grid.snap = false;                                 // nothing to align to
+    ZoneEditor free(shown);
+    free.Move(0, 2000, 3);
+    AlignMovedZones(d, shown, TwoScreens(), free);
+    EXPECT_EQ(free.Zones()[0].moved, (Pt{2000, 3}));
+}
+
 TEST(FitSpacing, CorrectsARoundingError) {
     // 107 at 150% is 160.5: the real grid is 160.
     EXPECT_EQ(FitSpacing({161, 160, 162, 159, 163, 107}, {2, 162, 322, 482, 802}), 160);

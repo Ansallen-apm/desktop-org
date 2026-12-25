@@ -5,18 +5,36 @@
 static int Mod(int v, int m) { v %= m; return v < 0 ? v + m : v; }
 
 int FitSpacing(const std::vector<int>& candidates, const std::vector<int>& coordinates) {
+    // Distances between neighbouring rows or columns: whole cells, except the one step from one
+    // monitor to the next, whose grids start independently.
+    std::vector<int> at = coordinates;
+    std::sort(at.begin(), at.end());
+    at.erase(std::unique(at.begin(), at.end()), at.end());
     int best = 0;
     long long bestMisfit = 0;
     for (int cell : candidates) {
         if (cell <= 0) continue;
         long long misfit = 0;
-        for (int c : coordinates) {
-            int r = Mod(c - coordinates[0], cell);
+        for (size_t i = 1; i < at.size(); ++i) {
+            int r = Mod(at[i] - at[i - 1], cell);
             misfit += std::min(r, cell - r);
         }
         if (best == 0 || misfit < bestMisfit) { best = cell; bestMisfit = misfit; }
     }
     return best;
+}
+
+void AlignMovedZones(const DesktopSnapshot& d, const std::vector<Zone>& shown, const ScreenInfo& screen, ZoneEditor& edited) {
+    const GridMetrics& g = d.grid;
+    if (!g.snap || g.cellW <= 0 || g.cellH <= 0) return;
+    auto nearest = [](int v, int cell) { v = Mod(v, cell); return v > cell / 2 ? v - cell : v; };
+    for (EditedZone& e : edited.Zones()) {
+        if (e.original < 0 || e.original >= static_cast<int>(shown.size()) || e.moved == Pt{} || e.moveStep == Pt{}) continue;
+        const Pt from = SnapPhase(d, screen.workArea(shown[e.original].rect)), to = SnapPhase(d, screen.workArea(e.zone.rect));
+        const Pt shift{nearest(to.x - from.x - e.moved.x, g.cellW), nearest(to.y - from.y - e.moved.y, g.cellH)};
+        e.zone.rect = e.zone.rect.Offset(shift.x, shift.y);
+        e.moved = {e.moved.x + shift.x, e.moved.y + shift.y};
+    }
 }
 
 Pt SnapPhase(const DesktopSnapshot& d, const Box& area) {

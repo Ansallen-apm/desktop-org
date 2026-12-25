@@ -15,7 +15,7 @@ namespace {
 
 const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_ALREADY = WM_APP + 2;  // sent by a second instance
-enum { TimerWatch = 1, TimerRefresh = 2 };
+enum { TimerWatch = 1, TimerRefresh = 2, TimerTrim = 3 };
 enum { HotkeyToggle = 1, HotkeyEdit = 2 };
 
 class App {
@@ -47,6 +47,7 @@ private:
     IconPositions m_undo;
     bool m_visible = true, m_editing = false, m_busy = false, m_fallbackTold = false, m_menuOpen = false;
     int  m_fallbackChecks = 0, m_afterMenu = 0;
+    DesktopView m_desktop;
     std::vector<int> m_shownLayout;  // screen layout the zones were last drawn for
     std::wstring m_unshown;          // a notification the tray was not ready for
     DWORD        m_unshownIcon = 0;
@@ -72,6 +73,7 @@ int App::Run(HINSTANCE inst) {
     if (!RegisterHotKey(m_hwnd, HotkeyEdit, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'E'))
         Notify(Format(S::HotkeyBusy, {L"Ctrl+Shift+E"}), NIIF_WARNING);
     SetTimer(m_hwnd, TimerWatch, 3000, nullptr);
+    SetTimer(m_hwnd, TimerTrim, 5000, nullptr);
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -143,7 +145,7 @@ void App::OnEnvironmentChanged() {
 void App::Sort() {
     std::vector<Zone> zones = BringOnScreen(m_zones);
     const ScreenInfo screen = MakeScreenInfo();
-    DesktopView view;
+    DesktopView& view = m_desktop;
     view.Connect();  // a failed connection shows up as a failed read
     SortReport r;
     ActionResult res = SortDesktop(view, zones, screen, false, r);
@@ -157,7 +159,7 @@ void App::Sort() {
 
 void App::Undo() {
     if (m_undo.empty()) return;
-    DesktopView view;
+    DesktopView& view = m_desktop;
     view.Connect();
     int n = 0;
     ActionResult r = RestoreIcons(view, m_undo, n);
@@ -170,7 +172,7 @@ void App::Edit() {
     m_backdrop.Clear();
     std::vector<Zone> shown = BringOnScreen(m_zones);
     ZoneEditor editor(shown);
-    DesktopView view;
+    DesktopView& view = m_desktop;
     DesktopSnapshot desk;
     if (view.Connect() && view.Read(desk)) {
         // With "align to grid" on, a zone holding icons moves by whole cells so they keep their places in it.
@@ -180,10 +182,11 @@ void App::Edit() {
     bool apply = RunEditMode(editor);
     m_editing = false;
     if (apply) {
+        AlignMovedZones(desk, shown, MakeScreenInfo(), editor);
         m_zones = editor.Result(m_zones);
         m_visible = true;
         if (!m_store.Save(m_zones)) Warn(Format(S::SaveFailed, {m_store.Path()}));
-        DesktopView mover;
+        DesktopView& mover = m_desktop;
         mover.Connect();
         Notify(MoveSummary(MoveIconsWithZones(mover, shown, editor)));
     }
@@ -203,6 +206,7 @@ void App::Execute(int cmd) {
     case CmdAutostart: if (!SetAutostart(!IsAutostartOn())) Warn(T(S::AutostartFailed)); break;
     }
     m_busy = false;
+    if (IsWindow(m_hwnd)) SetTimer(m_hwnd, TimerTrim, 5000, nullptr);
 }
 
 void App::ShowMenu() {
@@ -262,6 +266,11 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: Execute(LOWORD(wp)); return 0;
     case WM_TIMER:
         if (wp == TimerRefresh) { KillTimer(m_hwnd, TimerRefresh); OnEnvironmentChanged(); }
+        else if (wp == TimerTrim && !m_busy && !m_menuOpen) {
+            // Idle again: hand back the memory the last operation needed. Windows pages in what is used later.
+            KillTimer(m_hwnd, TimerTrim);
+            SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+        }
         else if (wp == TimerWatch && m_visible && !m_editing && !m_busy) {
             if (!m_backdrop.IsAlive()) RefreshBackdrop();
             // Explorer was not ready: move behind the icons once that is possible, and say so only if it lasts.
